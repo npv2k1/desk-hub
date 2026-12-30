@@ -50,18 +50,26 @@ class LauncherTest {
 
     @After fun restoreRotation() = device.unfreezeRotation()
 
-    @Test fun pinAndRotate() {
-        val input = find(By.clazz(EditText::class.java))
-        input.text = "does.not.exist"
+    private fun openSettingsMenu(query: String) {
+        // Wait for the old adapter's tiles to disappear before looking up the result.
+        val field = By.clazz(EditText::class.java)
+        find(field).text = "does.not.exist"
         find(label("No matching apps"))
-        input.text = "com.android.settings"
+        assertTrue(device.wait(Until.gone(tile), 5_000))
+        find(field).text = query
+        find(By.clazz(EditText::class.java).text(query))
         find(tile).longClick()
+    }
+
+    @Test fun pinAndRotate() {
+        openSettingsMenu("com.android.settings")
         find(label("Pin to dock")).click()
         find(shortcut)
         find(By.clazz(EditText::class.java)).text = ""
         find(label("Favorites")).click()
         find(label("All apps"))
         find(By.clazz(EditText::class.java)).text = "Sett"
+        find(By.clazz(EditText::class.java).text("Sett"))
         assertTrue(device.displayHeight > device.displayWidth)
         screenshot("portrait")
         device.setOrientationLeft()
@@ -88,8 +96,7 @@ class LauncherTest {
         val advertised = context.packageManager.hasSystemFeature(
             PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
         find(By.textStartsWith(if (advertised) "Freeform advertised" else "Freeform not advertised"))
-        find(By.clazz(EditText::class.java)).text = "Settings"
-        find(tile).longClick()
+        openSettingsMenu("Settings")
         val option = if (advertised) "Request floating window" else "Floating unavailable · Open normally"
         find(By.text(option)).click()
         find(By.pkg("com.android.settings").depth(0))
@@ -98,7 +105,7 @@ class LauncherTest {
     @Test fun homeChooser() {
         find(label("Desk settings")).click()
         find(label("Choose Home app")).click()
-        find(By.pkg("com.android.settings").depth(0))
-        find(label("Desk Hub"))
+        val home = find(label("Desk Hub"))
+        assertTrue(home.applicationPackage in setOf("com.android.settings", "com.android.permissioncontroller"))
     }
 }

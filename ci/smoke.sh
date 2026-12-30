@@ -78,6 +78,7 @@ if grep -Fxq 'feature:android.software.freeform_window_management' "$out/feature
 else
   echo "Freeform not advertised. Verified normal Settings launch via fallback."
 fi
+adb shell am force-stop com.android.settings
 phase homeChooser
 trap 'select_home "$original"' EXIT
 select_home "$app/.MainActivity"

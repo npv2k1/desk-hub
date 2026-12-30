@@ -38,6 +38,16 @@ Desk Hub and press Home. To switch back, use the same screen or Android
 **Settings → Apps → Default apps → Home app** and select the previous launcher.
 Menu names vary by ROM.
 
+### AOSP tablet preview
+
+[Portrait](docs/screenshots/launcher.png) · [Landscape with Settings pinned](docs/screenshots/landscape.png)
+
+![Desk Hub on an Android 15 emulator](docs/screenshots/landscape.png)
+
+These [AOSP 35 captures](https://github.com/npv2k1/desk-hub/actions/runs/52793950902)
+show the launcher on a disposable emulator. The dark dock belongs to Desk Hub.
+The light taskbar underneath is part of Android.
+
 ### HONOR Pad 10 and MagicOS
 
 Desk Hub uses standard Android launcher APIs and requires no PC Mode. It cannot enable a missing
