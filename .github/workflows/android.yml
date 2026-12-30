@@ -51,7 +51,7 @@ jobs:
       - name: Lint, unit tests and debug build
         run: |
           mkdir -p build
-          ./gradlew --no-daemon --continue lintDebug testDebugUnitTest assembleDebug 2>&1 | tee build/gradle.log
+          ./gradlew --no-daemon --continue lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest 2>&1 | tee build/gradle.log
       - name: Verify packaged manifest, signature and checksum
         id: verify
         run: python3 ci/verify-apk.py 2>&1 | tee build/verification.log
@@ -60,6 +60,13 @@ jobs:
           name: ${{ steps.verify.outputs.artifact }}
           path: build/dist/
           retention-days: 3
+          if-no-files-found: error
+      - name: Save instrumentation APK for the emulator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instrumentation-${{ github.sha }}
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          retention-days: 1
           if-no-files-found: error
       - name: Save diagnostics including failed tests
         if: always()
@@ -71,3 +78,40 @@ jobs:
             build/*.log
             app/build/reports/
             app/build/test-results/
+
+  smoke:
+    name: AOSP tablet smoke test
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools emulator system-images;android-35;default;x86_64'
+          log-accepted-android-sdk-licenses: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: build/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: instrumentation-${{ github.sha }}
+          path: app/build/outputs/apk/androidTest/debug
+      - name: Test both entry points on the verified APK
+        run: bash ci/start-emulator.sh
+      - name: Save emulator screenshots, window state and test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tablet-evidence-${{ github.sha }}
+          path: build/evidence
+          retention-days: 3
+          if-no-files-found: error
