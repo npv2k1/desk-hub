@@ -96,7 +96,7 @@ internal fun Context.tile(app: DesktopApp, size: Int, selected: Boolean,
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         setPadding(dp(2), dp(3), dp(2), dp(3))
-        setShadowLayer(dp(5).toFloat(), 0f, dp(1).toFloat(), 0xff050e31.toInt())
+        setShadowLayer(dp(4).toFloat(), 0f, dp(1) * 0.5f, 0xff050e31.toInt())
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }, layout(MATCH, WRAP).apply { topMargin = dp(5) })
     setOnClickListener { tap() }

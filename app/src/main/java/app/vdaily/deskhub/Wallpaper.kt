@@ -61,7 +61,8 @@ class Wallpaper(context: Context, private val sunset: Boolean) : View(context) {
         band(wave(888, 310, 586, 535, 936, 1010, 396), 480, 725, 641, 1000,
             0x681335a2, 0xd7353cb8, 0xff5536a3, 0xff211549)
         glow(880, 920, 400, 0x988843ed)
-        band(fill, 0, 240, 0, 930, 0x00142154, 0x550a1036, 0x08142154)
+        // Keep the brightest ribbon away from small white labels in either orientation.
+        band(fill, 0, 145, 0, 880, 0x00142154, 0x660a1036, 0x08142154)
     }
 
     private fun dusk() {
@@ -77,7 +78,7 @@ class Wallpaper(context: Context, private val sunset: Boolean) : View(context) {
         band(wave(734, 284, 592, 456, 938, 1010, 774), 730, 731, 651, 1024,
             0xff592767, 0xff391f57, 0xff261838)
         glow(880, 977, 404, 0x9965389c)
-        band(fill, 0, 250, 0, 850, 0x00251833, 0x67251833, 0x15251833)
+        band(fill, 0, 92, 0, 780, 0x00251833, 0x79251833, 0x15251833)
     }
 
     override fun onDraw(canvas: Canvas) {

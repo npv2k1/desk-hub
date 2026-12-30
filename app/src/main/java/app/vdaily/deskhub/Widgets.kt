@@ -55,7 +55,7 @@ internal fun Context.weekWidget(today: LocalDate, compact: Boolean, tap: () -> U
     val week = today.minusDays(Math.floorMod(today.dayOfWeek.value - start.value, 7).toLong())
     val inset = dp(if (compact) 10 else 19)
     setPadding(inset, dp(13), inset, dp(14))
-    background = control(27, surface(27, 0x73202555, 0x55412e65, 0x54ffffff))
+    background = control(27, surface(27, 0x80202555.toInt(), 0x70412e65, 0x54ffffff))
     isFocusable = true
     contentDescription = "Calendar, " + today.format(DateTimeFormatter.ofPattern("EEEE, MMMM d", locale))
     setOnClickListener { tap() }
@@ -73,7 +73,7 @@ internal fun Context.weekWidget(today: LocalDate, compact: Boolean, tap: () -> U
         val date = week.plusDays(index.toLong())
         val active = date == today
         val day = stack()
-        day.addView(label(date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).take(2), 12f, MUTED))
+        day.addView(label(date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale).take(2), 12f, 0xffedf1ff.toInt()))
         val size = dp(if (compact) 29 else 34)
         day.addView(label(date.dayOfMonth.toString(), 15f, if (active) 0xff142a50.toInt() else INK,
             medium = true).apply {

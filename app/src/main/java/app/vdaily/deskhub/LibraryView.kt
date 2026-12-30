@@ -51,7 +51,7 @@ internal class LibraryView(private val host: MainActivity, widthDp: Int, focus: 
             bottomMargin = host.dp(12)
         })
         grid.numColumns = GridView.AUTO_FIT
-        grid.columnWidth = host.dp(if (widthDp > 690) 158 else 96)
+        grid.columnWidth = host.dp(if (widthDp > 690) 166 else 96)
         grid.verticalSpacing = host.dp(12)
         grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
         addView(grid, layout(MATCH, 0, 1f))
