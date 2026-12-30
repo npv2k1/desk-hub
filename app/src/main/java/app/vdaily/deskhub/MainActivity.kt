@@ -7,16 +7,16 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
-import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.inputmethod.EditorInfo
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.*
 
 class MainActivity : Activity() {
@@ -41,7 +41,6 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         launcher = AppLauncher(this)
         store = FavoritesStore(this)
-        favorites = store.load()
         showAll = savedInstanceState?.getBoolean("all", true) ?: true
         buildDesktop()
         search.setText(savedInstanceState?.getString("query").orEmpty())
@@ -272,13 +271,15 @@ class MainActivity : Activity() {
         try {
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            settingsUnavailable()
+            settingsUnavailable(intent)
         } catch (_: SecurityException) {
-            settingsUnavailable()
+            settingsUnavailable(intent)
         }
     }
 
-    private fun settingsUnavailable() {
-        Toast.makeText(this, "Open Settings → Apps → Default apps to change Home", Toast.LENGTH_LONG).show()
+    private fun settingsUnavailable(intent: Intent) {
+        val message = if (intent.action == Settings.ACTION_HOME_SETTINGS)
+            "Open Settings → Apps → Default apps to change Home" else "App info is unavailable"
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 }

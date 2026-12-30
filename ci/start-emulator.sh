@@ -18,7 +18,15 @@ adb start-server
   -no-audio -no-snapshot -no-metrics -gpu software -accel on -cores 2 -memory 2560 \
   >build/evidence/emulator.log 2>&1 &
 pid=$!
-trap 'adb emu kill || true' EXIT
+cleanup() {
+  if [[ $? -ne 0 ]]; then
+    timeout 10 adb exec-out screencap -p > build/evidence/failure.png || true
+    timeout 10 adb shell dumpsys activity activities > build/evidence/activities.txt || true
+    timeout 10 adb logcat -d -s AndroidRuntime ActivityTaskManager > build/evidence/runtime.log || true
+  fi
+  adb emu kill || true
+}
+trap cleanup EXIT
 for _ in {1..100}; do
   kill -0 "$pid" || { tail -80 build/evidence/emulator.log; exit 1; }
   if [[ $(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then

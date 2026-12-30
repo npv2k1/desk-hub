@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.regex.Pattern
 
 /** Each phase runs in a fresh instrumentation process on a disposable English AOSP tablet. */
 class LauncherTest {
@@ -26,7 +27,12 @@ class LauncherTest {
     private val shortcut = By.desc("Settings").clazz(ImageButton::class.java)
 
     private fun find(selector: BySelector): UiObject2 =
-        checkNotNull(device.wait(Until.findObject(selector), 15_000)) { "Missing $selector" }
+        checkNotNull(device.wait(Until.findObject(selector), 15_000)) {
+            val visible = device.findObjects(By.text(Pattern.compile(".+"))).map { it.text }
+            "Missing $selector in ${device.currentPackageName}. Visible text: $visible"
+        }
+
+    private fun label(text: String) = By.text(Pattern.compile(Pattern.quote(text), Pattern.CASE_INSENSITIVE))
 
     private fun screenshot(name: String) {
         device.waitForIdle()
@@ -34,10 +40,12 @@ class LauncherTest {
     }
 
     @Before fun openLauncher() {
+        device.wakeUp()
         device.setOrientationNatural()
-        device.executeShellCommand("am start -W -a android.intent.action.MAIN " +
-            "-c android.intent.category.LAUNCHER -p " + context.packageName)
-        find(By.text("Desk settings"))
+        val launch = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        val activity = instrumentation.startActivitySync(launch)
+        assertEquals(MainActivity::class.java, activity.javaClass)
+        find(label("Desk settings"))
     }
 
     @After fun restoreRotation() = device.unfreezeRotation()
@@ -45,25 +53,25 @@ class LauncherTest {
     @Test fun pinAndRotate() {
         val input = find(By.clazz(EditText::class.java))
         input.text = "does.not.exist"
-        find(By.text("No matching apps"))
+        find(label("No matching apps"))
         input.text = "com.android.settings"
         find(tile).longClick()
-        find(By.text("Pin to dock")).click()
+        find(label("Pin to dock")).click()
         find(shortcut)
         find(By.clazz(EditText::class.java)).text = ""
-        find(By.text("Favorites")).click()
-        find(By.text("All apps"))
+        find(label("Favorites")).click()
+        find(label("All apps"))
         find(By.clazz(EditText::class.java)).text = "Sett"
         assertTrue(device.displayHeight > device.displayWidth)
         screenshot("portrait")
         device.setOrientationLeft()
-        find(By.text("All apps"))
+        find(label("All apps"))
         assertEquals("Sett", find(By.clazz(EditText::class.java)).text)
         find(tile)
         find(shortcut)
         assertTrue(device.displayWidth > device.displayHeight)
-        find(By.text("All apps")).click()
-        find(By.text("Applications"))
+        find(label("All apps")).click()
+        find(label("Applications"))
         screenshot("landscape")
     }
 
@@ -74,8 +82,8 @@ class LauncherTest {
 
     @Test fun unpinAndRequestWindow() {
         find(shortcut).longClick()
-        find(By.text("Unpin from dock")).click()
-        find(By.text("Long-press an app to pin"))
+        find(label("Unpin from dock")).click()
+        find(label("Long-press an app to pin"))
         assertTrue(device.wait(Until.gone(shortcut), 5_000))
         val advertised = context.packageManager.hasSystemFeature(
             PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
@@ -88,9 +96,9 @@ class LauncherTest {
     }
 
     @Test fun homeChooser() {
-        find(By.text("Desk settings")).click()
-        find(By.text("Choose Home app")).click()
+        find(label("Desk settings")).click()
+        find(label("Choose Home app")).click()
         find(By.pkg("com.android.settings").depth(0))
-        find(By.text("Desk Hub"))
+        find(label("Desk Hub"))
     }
 }

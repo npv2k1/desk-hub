@@ -50,6 +50,12 @@ adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.
 adb shell pm list features > "$out/features.txt"
 adb shell wm size
 adb shell wm density
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$app"
+adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity)'
+adb exec-out screencap -p > "$out/launcher.png"
+adb shell am force-stop "$app"
 phase pinAndRotate
 for name in portrait landscape; do
   adb exec-out run-as "$app" cat "files/$name.png" > "$out/$name.png"
