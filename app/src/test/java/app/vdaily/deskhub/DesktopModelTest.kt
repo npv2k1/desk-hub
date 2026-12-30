@@ -22,4 +22,23 @@ class DesktopModelTest {
         assertTrue(DesktopModel.matches("Browser", "com.example.browser", "example"))
         assertFalse(DesktopModel.matches("Chrome", "com.android.chrome", "terminal"))
     }
+
+    @Test fun onlyRequestBoundsOnExplicitSupportedLaunch() {
+        assertEquals(LaunchPlan.NORMAL, DesktopModel.launchPlan(false, false))
+        assertEquals(LaunchPlan.NORMAL, DesktopModel.launchPlan(false, true))
+        assertEquals(LaunchPlan.FALLBACK, DesktopModel.launchPlan(true, false))
+        assertEquals(LaunchPlan.REQUEST_BOUNDS, DesktopModel.launchPlan(true, true))
+    }
+
+    @Test fun handlesTinyWindowsAndCyclesPositions() {
+        val area = Bounds(-1, 20, 0, 21)
+        assertEquals(area, DesktopModel.windowBounds(area, Int.MIN_VALUE))
+        val tablet = Bounds(0, 0, 1280, 800)
+        assertEquals(DesktopModel.windowBounds(tablet, -1), DesktopModel.windowBounds(tablet, 4))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsEmptyWindows() {
+        DesktopModel.windowBounds(Bounds(0, 0, 0, 20), 0)
+    }
 }
