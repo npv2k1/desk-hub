@@ -1,57 +1,67 @@
 # Desk Hub
 
-A local-first, open-source Android home launcher for tablets, inspired by desktop
-workflows. Start with HONOR Pad 10 / MagicOS, where PC Mode may be absent.
+Desk Hub is an Android Home launcher for tablets, including devices such as
+HONOR Pad 10 that may ship without PC Mode. It works entirely on the device.
 
-## Preview 0.1.0
+## Preview 0.2.0
 
-- A responsive landscape/portrait app grid, search by name/package, pinned
-  shortcuts, a bottom dock and clock.
-- Default Home registration with switching through Android settings.
-- Long-press any app to request a floating window, pin/unpin, open normally or
-  view app info.
-- Freeform capability probe using the public Android feature flag, with
-  launch bounds supplied through ActivityOptions. The OS may ignore these bounds.
-- No analytics, network permission, accessibility services, overlay, root or
-  hidden API calls. Preferences are local.
+![Desk Hub Home in landscape on an Android 15 tablet](docs/screenshots/landscape.png)
 
-The dock is visible only on the Home screen. Android and the device ROM control
-floating windows, resizing, snapping, external displays and task management.
-Desk Hub provides no system-wide taskbar or full DeX equivalent.
+[Portrait](docs/screenshots/launcher.png) · [App Library](docs/screenshots/library.png) ·
+[Long-press menu](docs/screenshots/edit.png) · [Afterglow with recent apps](docs/screenshots/afterglow.png)
+
+These [AOSP 35 screenshots](https://github.com/npv2k1/desk-hub/actions/runs/52807454723)
+show installed apps on a disposable emulator at 1280 × 800 and 800 × 1280.
+Tide and Afterglow are original gradients drawn locally with Android Canvas.
+The design draws on Apple's guidance on [Home organization](https://support.apple.com/guide/ipad/customize-apps-and-widgets-on-the-home-screen-ipad1b2665da/ipados)
+and [visual layers](https://developer.apple.com/design/human-interface-guidelines/materials).
+Icons come from the Android apps on your device.
 
 ## Try the debug preview
 
-Open [Android checks](https://github.com/npv2k1/desk-hub/actions) and select a successful
-run. Download the `desk-hub-<version>-debug-<commit>` artifact while signed into
+Download the `desk-hub-<version>-debug-<commit>` artifact from a successful
+[Android checks run](https://github.com/npv2k1/desk-hub/actions) while signed into
 GitHub. Extract it and run `sha256sum -c SHA256SUMS` in the extracted folder.
-This is a debug APK. A different build may have a different debug certificate,
-so Android can reject an in-place update. Uninstalling clears local favorites.
+Debug certificates may differ between builds. Android can reject an in-place
+update with a different signer. Uninstalling clears local preferences.
 
-Open **Desk Hub** from the app drawer. It works before you change Home.
-Search by name or package, then tap an app or press Enter on one match.
-Long-press a tile or press Shift+F10 on a selected grid item to open its menu.
-Pinned apps stay in the Home dock across restarts. Rotate to keep the current
-query and Favorites view.
+Open **Desk Hub** from your current launcher to try it before changing Home.
 
-Choose **Desk settings → Choose Home app** to open Android's chooser. Select
-Desk Hub and press Home. To switch back, use the same screen or Android
-**Settings → Apps → Default apps → Home app** and select the previous launcher.
-Menu names vary by ROM.
+- **Home** shows a local clock and, on larger screens, a live week calendar.
+  Tap either to open a compatible clock or calendar app. Swipe horizontally
+  between pages, or tap the dots to advance to the next page.
+- **App Library** opens from the grid button at the right of the dock or
+  after the last Home page. Swipe down on Home, tap the magnifier or use
+  Ctrl+F to search by name or package. Enter opens a single match. Favorites
+  and the current search survive rotation.
+- **Editing** starts with a long press on an icon or Shift+F10 on a focused
+  grid item. Choose **Move on Home** and tap a second icon to swap positions.
+  **Remove from Home** keeps the app installed and available in App Library,
+  where you can add it back. Use **Pin to dock** and **Unpin from dock** to
+  change shortcuts. Positions and pins persist across restarts.
+- **The floating dock** starts with shortcuts chosen from installed apps.
+  Its recent section shows up to three other apps opened via Desk Hub.
+  Turning off recent apps clears this local history. Android controls the
+  system taskbar. Desk Hub's dock appears only on Home.
+- **Desk settings** opens from the sliders in App Library or by holding empty
+  Home space. Select a wallpaper, adjust recent apps or choose whether to
+  hide navigation on Home on Android 11+. Swipe from the system edge to
+  reveal hidden navigation. Android may show a one-time full-screen tip or
+  keep its own controls visible.
 
-### AOSP tablet preview
+Use **Desk settings → Choose Home app** to select Desk Hub and press Home.
+To switch back, use the same screen or **Settings → Apps → Default apps →
+Home app** and select your previous launcher. Names vary by ROM.
 
-[Portrait](docs/screenshots/launcher.png) · [Landscape with Settings pinned](docs/screenshots/landscape.png)
+Desk Hub requests no permissions. There is no network access, analytics,
+accessibility service, system overlay, root access or hidden API dependency.
 
-![Desk Hub on an Android 15 emulator](docs/screenshots/landscape.png)
+## HONOR Pad 10 and MagicOS
 
-These [AOSP 35 captures](https://github.com/npv2k1/desk-hub/actions/runs/52793950902)
-show the launcher on a disposable emulator. The dark dock belongs to Desk Hub.
-The light taskbar underneath is part of Android.
-
-### HONOR Pad 10 and MagicOS
-
-Desk Hub uses standard Android launcher APIs and requires no PC Mode. It cannot enable a missing
-desktop mode. This preview still needs testing on a physical HONOR Pad 10.
+Desk Hub uses standard Android launcher APIs and requires no PC Mode. It cannot
+enable a missing desktop mode or provide a full DeX equivalent. Android and the
+ROM control resizing, snapping, other displays and task management. This preview
+still needs testing on a physical HONOR Pad 10.
 
 - Without Android's Freeform feature flag, the window option explains the
   fallback and opens the app normally.
@@ -93,11 +103,12 @@ merge commit on a PR. Logs and test reports are uploaded even on build failure.
 
 The smoke job installs that same APK and its matching test APK on a disposable
 English AOSP 35 tablet. It exercises search, rotation, pinning, process restart,
-normal launch, unpinning, the window option and the system Home chooser. ADB
-selects Desk Hub as Home **only on that AVD**, checks the Home key, then restores
-the original launcher. Inspect the `tablet-evidence` artifact for screenshots,
-feature flags, actual task state and test logs. The instrumentation APK expires
-after one day. All other artifacts expire after three days.
+Home arrangement, recent apps, wallpaper selection, normal launch, unpinning,
+the window option and the system Home chooser. ADB selects Desk Hub as Home
+**only on that AVD**, checks the Home key, captures `default-home.png` and
+restores the original launcher. Inspect the `tablet-evidence` artifact for
+screenshots, feature flags, actual task state and test logs. The instrumentation
+APK expires after one day. All other artifacts expire after three days.
 
 ## Release policy
 
