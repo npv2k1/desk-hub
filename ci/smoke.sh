@@ -52,8 +52,14 @@ adb shell wm size
 adb shell wm density
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
-adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$app"
+# Like an app drawer, query LAUNCHER and start the selected component explicitly.
+launcher=$(adb shell cmd package query-activities --components -a android.intent.action.MAIN \
+  -c android.intent.category.LAUNCHER -p "$app" | tr -d '\r' | grep -F "$app/")
+echo "Launcher entry: $launcher"
+[[ $launcher == "$app/.MainActivity" || $launcher == "$app/$app.MainActivity" ]]
+adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$launcher"
 adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity)'
+sleep 1
 adb exec-out screencap -p > "$out/launcher.png"
 adb shell am force-stop "$app"
 phase pinAndRotate
