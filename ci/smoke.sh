@@ -59,11 +59,31 @@ echo "Launcher entry: $launcher"
 [[ $launcher == "$app/.MainActivity" || $launcher == "$app/$app.MainActivity" ]]
 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$launcher"
 adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity)'
-sleep 1
+# A fresh Android 15 AVD shows its one-time immersive navigation tutorial.
+# Its window can be absent from the app accessibility tree. Use the actual
+# "Got it" button on this fixed 800 x 1280 mdpi test device only.
+tutorial() {
+  adb shell dumpsys window windows | grep -F 'ImmersiveModeConfirmation' >/dev/null
+}
+for _ in {1..8}; do
+  sleep 1
+  if tutorial; then
+    sleep 1
+    adb exec-out screencap -p > "$out/first-launch.png"
+    echo "Acknowledging the AOSP navigation tutorial on the test tablet"
+    adb shell input tap 640 190
+    sleep 1
+    if tutorial; then
+      echo "Navigation tutorial still covers Home" >&2
+      exit 1
+    fi
+    break
+  fi
+done
 adb exec-out screencap -p > "$out/launcher.png"
 adb shell am force-stop "$app"
 phase pinAndRotate
-for name in portrait landscape library edit; do
+for name in portrait landscape library edit move; do
   adb exec-out run-as "$app" cat "files/$name.png" > "$out/$name.png"
   file "$out/$name.png" | grep 'PNG image data'
 done

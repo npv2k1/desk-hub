@@ -2,6 +2,7 @@ package app.vdaily.deskhub
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
@@ -11,6 +12,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -67,7 +69,15 @@ internal fun Context.icon(app: DesktopApp, size: Int, image: ImageView) {
     val drawable = app.icon.constantState?.newDrawable(resources)?.mutate() ?: app.icon
     image.scaleType = ImageView.ScaleType.FIT_CENTER
     image.setImageDrawable(drawable)
-    if (drawable !is AdaptiveIconDrawable) {
+    if (drawable is AdaptiveIconDrawable) {
+        // Preserve the app's artwork and the OEM mask. Round sharp outer corners.
+        image.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.24f)
+            }
+        }
+        image.clipToOutline = true
+    } else {
         // Give legacy transparent glyphs the same footprint as adaptive app icons.
         image.background = surface(size / 4, 0xfffaffff.toInt(), 0xffdce8fa.toInt(), 0xeaffffff.toInt())
         val pad = dp(size / 10)

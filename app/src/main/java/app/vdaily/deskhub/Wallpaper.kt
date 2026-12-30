@@ -11,6 +11,8 @@ import android.view.View
 
 /** Original vector scenes, drawn at the current window size without files or network access. */
 class Wallpaper(context: Context, private val sunset: Boolean) : View(context) {
+    constructor(context: Context) : this(context, false)
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
     private val layers = mutableListOf<Pair<Path, Shader>>()
     private val fill = Path().apply { addRect(0f, 0f, 1000f, 1000f, Path.Direction.CW) }
@@ -59,7 +61,7 @@ class Wallpaper(context: Context, private val sunset: Boolean) : View(context) {
         band(wave(888, 310, 586, 535, 936, 1010, 396), 480, 725, 641, 1000,
             0x681335a2, 0xd7353cb8, 0xff5536a3, 0xff211549)
         glow(880, 920, 400, 0x988843ed)
-        band(fill, 0, 240, 0, 930, 0x00142154, 0x3f0a1036, 0x08142154)
+        band(fill, 0, 240, 0, 930, 0x00142154, 0x550a1036, 0x08142154)
     }
 
     private fun dusk() {
@@ -75,7 +77,7 @@ class Wallpaper(context: Context, private val sunset: Boolean) : View(context) {
         band(wave(734, 284, 592, 456, 938, 1010, 774), 730, 731, 651, 1024,
             0xff592767, 0xff391f57, 0xff261838)
         glow(880, 977, 404, 0x9965389c)
-        band(fill, 0, 250, 0, 850, 0x00251833, 0x50251833, 0x15251833)
+        band(fill, 0, 250, 0, 850, 0x00251833, 0x67251833, 0x15251833)
     }
 
     override fun onDraw(canvas: Canvas) {

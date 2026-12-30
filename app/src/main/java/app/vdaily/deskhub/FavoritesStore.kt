@@ -9,7 +9,7 @@ class FavoritesStore(context: Context) {
     // Keep existing pins, including an intentionally empty dock, when upgrading.
     fun firstRunPins(apps: List<DesktopApp>) {
         if (prefs.contains("favorites") || apps.isEmpty()) return
-        val choices = listOf("browser", "chrome", "documentsui", "camera", "gallery", "messaging", "contacts")
+        val choices = listOf("browser", "chrome", "documentsui", "deskclock", "gallery", "messaging", "camera", "contacts")
         val defaults = choices.mapNotNull { role ->
             apps.firstOrNull { it.component.packageName.substringAfterLast('.').startsWith(role) }?.key
         }.distinct().take(4)

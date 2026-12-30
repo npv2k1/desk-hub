@@ -41,7 +41,9 @@ class LauncherTest {
 
     private fun ready() {
         device.waitForIdle()
-        device.findObject(By.pkg("com.android.systemui").text(Pattern.compile("(?i)got it")))?.click()
+        val tutorial = label("Got it")
+        device.findObject(tutorial)?.click()
+        assertTrue(device.wait(Until.gone(tutorial), 5_000))
         find(By.desc("App Library"))
         device.waitForIdle()
     }
@@ -79,6 +81,11 @@ class LauncherTest {
         ready()
         assertTrue(device.displayWidth > device.displayHeight)
         screenshot("landscape")
+        // A pull down on the wallpaper should put the cursor straight in search.
+        assertTrue(device.swipe(210, 260, 210, 490, 14))
+        find(By.clazz(EditText::class.java).focused(true))
+        find(By.desc("Close library")).click()
+        ready()
         library()
         screenshot("library")
         openSettingsMenu("com.android.settings")
@@ -99,7 +106,7 @@ class LauncherTest {
         screenshot("edit")
         find(label("Move on Home")).click()
         find(By.desc("Cancel move"))
-        device.waitForIdle()
+        screenshot("move")
         find(By.desc("Calendar").clazz(LinearLayout::class.java)).click()
         assertTrue(device.wait(Until.gone(By.desc("Cancel move")), 5_000))
     }

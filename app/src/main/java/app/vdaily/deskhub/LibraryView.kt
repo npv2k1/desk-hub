@@ -12,23 +12,24 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 
-internal class LibraryView(private val host: MainActivity, width: Int, focus: Boolean) : LinearLayout(host) {
+internal class LibraryView(private val host: MainActivity, widthDp: Int, focus: Boolean) {
     private val field = EditText(host)
+    private val clear = host.symbol(R.drawable.ic_close, "Clear search") { field.text.clear() }
     private val grid = GridView(host)
     private val empty = host.label("", 17f, MUTED)
     private val all = host.label("All apps", medium = true)
     private val pinned = host.label("Favorites", medium = true)
     private var results = emptyList<DesktopApp>()
 
-    init {
-        orientation = VERTICAL
+    val view = LinearLayout(host).apply {
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         isFocusableInTouchMode = true
-        val pad = host.dp((width / 16).coerceIn(16, 120))
-        setPadding(pad, host.dp(if (width < 520) 8 else 30), pad, host.dp(12))
+        val pad = host.dp((widthDp / 16).coerceIn(16, 120))
+        setPadding(pad, host.dp(if (widthDp < 520) 8 else 30), pad, host.dp(12))
         setBackgroundColor(0xc510142f.toInt())
         val header = host.stack(true)
-        header.addView(host.label("App Library", if (width < 520) 24f else 32f, medium = true).apply {
+        header.addView(host.label("App Library", if (widthDp < 520) 24f else 32f, medium = true).apply {
             gravity = Gravity.START
         }, layout(0, WRAP, 1f))
         val button = host.dp(48)
@@ -50,11 +51,11 @@ internal class LibraryView(private val host: MainActivity, width: Int, focus: Bo
             bottomMargin = host.dp(12)
         })
         grid.numColumns = GridView.AUTO_FIT
-        grid.columnWidth = host.dp(if (width > 690) 138 else 96)
+        grid.columnWidth = host.dp(if (widthDp > 690) 158 else 96)
         grid.verticalSpacing = host.dp(12)
         grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
         addView(grid, layout(MATCH, 0, 1f))
-        empty.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        empty.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         addView(empty, layout(MATCH, 0, 1f))
         grid.emptyView = empty
         refresh()
@@ -98,11 +99,12 @@ internal class LibraryView(private val host: MainActivity, width: Int, focus: Bo
             }
         }
         addView(field, layout(0, MATCH, 1f))
-        addView(host.symbol(R.drawable.ic_close, "Clear search") { field.text.clear() },
+        addView(clear,
             layout(host.dp(48), host.dp(48)))
     }
 
-    fun refresh() {
+    private fun refresh() {
+        clear.visibility = if (host.query.isEmpty()) View.GONE else View.VISIBLE
         for (item in listOf(all, pinned)) {
             val selected = (item === pinned) == host.onlyPins
             item.isSelected = selected

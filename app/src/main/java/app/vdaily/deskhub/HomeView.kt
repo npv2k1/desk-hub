@@ -7,33 +7,34 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import java.time.LocalDate
 
-internal class HomeView(private val host: MainActivity, width: Int, height: Int) : LinearLayout(host) {
-    private val wide = width > height
-    private val columns = HomeLayout.columns(width, height)
-    private val rows = HomeLayout.rows(height, wide)
+internal class HomeView(private val host: MainActivity, widthDp: Int, heightDp: Int) {
+    private val wide = widthDp > heightDp
+    private val columns = HomeLayout.columns(widthDp, heightDp)
+    private val rows = HomeLayout.rows(heightDp, wide)
     private val size = when {
-        height < 500 || width < 500 -> 48
-        width < 690 -> 58
-        else -> 74
+        heightDp < 500 || widthDp < 500 -> 48
+        widthDp < 690 -> 58
+        wide -> 80
+        else -> 84
     }
     private val store = host.store
-    private val margin = (width / 16).coerceIn(10, 108)
+    private val margin = (widthDp / 16).coerceIn(10, 108)
     private val pageSize = columns * rows
-    private val appWidth = (width - margin * 2).coerceAtMost(1280)
+    private val appWidth = (widthDp - margin * 2).coerceAtMost(1280)
     private val today = LocalDate.now()
 
-    init {
-        orientation = VERTICAL
+    val view = LinearLayout(host).apply {
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         val order = host.homeKeys()
         val pages = ((order.size + pageSize - 1) / pageSize).coerceAtLeast(1)
         host.page = host.page.coerceIn(0, pages - 1)
         host.pages = pages
-        val compact = height < 600
+        val compact = heightDp < 600
         if (host.moving != null) {
             addView(moveBar(), layout(MATCH, host.dp(if (compact) 58 else 105)))
-        } else if (height >= 430) {
-            val heroHeight = if (compact) 104 else (height / 4).coerceAtMost(272)
+        } else if (heightDp >= 430) {
+            val heroHeight = if (compact) 104 else (heightDp / 4).coerceAtMost(272)
             addView(widgets(compact), layout(host.dp(appWidth), host.dp(heroHeight)).apply {
                 topMargin = host.dp(if (compact) 0 else if (wide) 18 else 32)
             })
@@ -52,11 +53,11 @@ internal class HomeView(private val host: MainActivity, width: Int, height: Int)
             grid.addView(line, layout(MATCH, 0, 1f))
         }
         addView(grid, layout(host.dp(appWidth), 0, 1f))
-        addView(indicator(pages), layout(WRAP, host.dp(if (height < 380) 26 else 48)))
-        val dock = dock(width, compact)
+        addView(indicator(pages), layout(WRAP, host.dp(if (heightDp < 380) 26 else 48)))
+        val dock = dock(widthDp, compact)
         val scroller = HorizontalScrollView(host).apply {
             isHorizontalScrollBarEnabled = false
-            overScrollMode = OVER_SCROLL_NEVER
+            overScrollMode = View.OVER_SCROLL_NEVER
             addView(dock)
         }
         addView(scroller, layout(WRAP, WRAP).apply { bottomMargin = host.dp(if (compact) 8 else 20) })
@@ -110,10 +111,10 @@ internal class HomeView(private val host: MainActivity, width: Int, height: Int)
         setOnClickListener { host.pageBy(1) }
     }
 
-    private fun dock(width: Int, compact: Boolean) = host.stack(true).apply {
+    private fun dock(widthDp: Int, compact: Boolean) = host.stack(true).apply {
         val keys = store.pins().filter { it in host.apps }
         val recent = HomeLayout.dockHistory(store.history(), keys, host.apps.keys)
-        val pitch = ((width - 62) / (keys.size + recent.size + 2)).coerceIn(52, if (compact) 62 else 78)
+        val pitch = ((widthDp - 62) / (keys.size + recent.size + 2)).coerceIn(62, if (compact) 62 else 78)
         val slot = host.dp(pitch)
         val iconSize = (pitch - 14).coerceAtMost(60)
         val pad = host.dp(if (compact) 6 else 11)
@@ -131,7 +132,7 @@ internal class HomeView(private val host: MainActivity, width: Int, height: Int)
                 background = null
                 setPadding(0, 0, 0, 0)
                 host.icon(app, iconSize, this)
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 contentDescription = if (recent) "Recent · " + app.name else app.name
                 foreground = host.control(18)
                 setOnClickListener { host.choose(app) }
@@ -143,7 +144,7 @@ internal class HomeView(private val host: MainActivity, width: Int, height: Int)
                 marginEnd = (slot - span) / 2
             })
         }
-        val button = host.dp(iconSize.coerceAtLeast(48))
+        val button = host.dp(iconSize)
         addView(host.symbol(R.drawable.ic_search, "Search apps") { host.library(true) }, layout(button, button))
         keys.forEach { shortcut(it, false) }
         if (recent.isNotEmpty()) {

@@ -101,12 +101,21 @@ class MainActivity : Activity() {
     }
 
     private fun configureInsets() {
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        else return // Older releases fit the window to the system bars by default.
+        if (Build.VERSION.SDK_INT < 30) return
+        // Apps targeting Android 15 are already laid out edge to edge on API 35+.
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-            root.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard))
+            // Inset the controls while letting the wallpaper extend under the status bar.
+            val bottom = maxOf(bars.bottom, keyboard)
+            val lp = content.layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin != bars.left || lp.topMargin != bars.top ||
+                lp.rightMargin != bars.right || lp.bottomMargin != bottom) {
+                lp.setMargins(bars.left, bars.top, bars.right, bottom)
+                content.layoutParams = lp
+            }
             insets
         }
     }
@@ -136,7 +145,8 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         val width = (content.width / density).toInt()
         val height = (content.height / density).toInt()
-        val screen = if (inLibrary) LibraryView(this, width, focus) else HomeView(this, width, height)
+        val screen = if (inLibrary) LibraryView(this, width, focus).view
+            else HomeView(this, width, height).view
         content.removeAllViews()
         content.addView(screen, MATCH, MATCH)
         if (direction != 0) {
@@ -228,7 +238,7 @@ class MainActivity : Activity() {
             startY = event.y
         }
         if (event.actionMasked == MotionEvent.ACTION_UP && event.eventTime - event.downTime < 550 &&
-            (inLibrary || startY < root.height - root.paddingBottom - dp(110))) {
+            (inLibrary || startY < content.bottom - dp(110))) {
             val dx = event.x - startX
             val dy = event.y - startY
             val horizontal = abs(dx) > dp(76) && abs(dx) > abs(dy) * 1.5
