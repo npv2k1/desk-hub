@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private var startX = 0f
     private var startY = 0f
+    private var trackGesture = false
+    private var dragging = false
+    private val slop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
 
     private val rollover = object : Runnable {
         override fun run() {
@@ -233,24 +236,40 @@ class MainActivity : Activity() {
     private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
             startX = event.x
             startY = event.y
+            dragging = false
+            // Leave horizontal dock scrolling to its own scroll view.
+            trackGesture = inLibrary || startY < content.bottom - dp(110)
         }
-        if (event.actionMasked == MotionEvent.ACTION_UP && event.eventTime - event.downTime < 550 &&
-            (inLibrary || startY < content.bottom - dp(110))) {
-            val dx = event.x - startX
-            val dy = event.y - startY
-            val horizontal = abs(dx) > dp(76) && abs(dx) > abs(dy) * 1.5
-            val search = !inLibrary && dy > dp(80) && dy > abs(dx) * 1.5
-            if (horizontal || search) {
-                event.action = MotionEvent.ACTION_CANCEL
-                super.dispatchTouchEvent(event)
-                if (search) library(true) else pageBy(if (dx < 0) 1 else -1)
-                return true
-            }
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            trackGesture = false
         }
-        return super.dispatchTouchEvent(event)
+        if (!trackGesture || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) {
+            return super.dispatchTouchEvent(event)
+        }
+        val dx = event.x - startX
+        val dy = event.y - startY
+        val horizontal = abs(dx) > slop && abs(dx) > abs(dy) * 1.5
+        val downward = !inLibrary && dy > slop && dy > abs(dx) * 1.5
+        if (!dragging && (horizontal || downward)) {
+            // Cancel the original target as soon as a pan begins, before its
+            // long-press timeout. Slow swipes must work on busy tablets too.
+            val cancel = MotionEvent.obtain(event)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            dragging = true
+        }
+        if (!dragging) return super.dispatchTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP) {
+            trackGesture = false
+            if (downward && dy > dp(80)) library(true)
+            else if (horizontal && abs(dx) > dp(76)) pageBy(if (dx < 0) 1 else -1)
+        }
+        return true
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

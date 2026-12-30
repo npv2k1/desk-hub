@@ -38,7 +38,15 @@ phase() {
   echo "Running $1"
   adb shell am instrument -w -e class "$app.LauncherTest#$1" \
     "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/$1.txt"
-  grep -Eq '^OK \(1 test\)' "$out/$1.txt"
+  if ! grep -Eq '^OK \(1 test\)' "$out/$1.txt"; then
+    # Preserve any captures from earlier in a partially completed phase.
+    for name in portrait landscape library edit move afterglow customize; do
+      if adb shell run-as "$app" test -s "files/$name.png"; then
+        adb exec-out run-as "$app" cat "files/$name.png" > "$out/$name.png"
+      fi
+    done
+    return 1
+  fi
 }
 
 original=$(home)
@@ -106,5 +114,9 @@ adb exec-out run-as "$app" cat files/customize.png > "$out/customize.png"
 file "$out/customize.png" | grep "PNG image data"
 trap 'select_home "$original"' EXIT
 select_home "$app/.MainActivity"
+# Preserve what the Home key actually shows while Desk Hub holds the role.
+sleep 2
+adb exec-out screencap -p > "$out/default-home.png"
+file "$out/default-home.png" | grep "PNG image data"
 select_home "$original"
 trap - EXIT
