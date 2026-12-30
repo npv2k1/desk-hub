@@ -39,19 +39,30 @@ class LauncherTest {
         assertTrue(device.takeScreenshot(File(context.filesDir, "$name.png")))
     }
 
+    private fun ready() {
+        device.waitForIdle()
+        device.findObject(By.pkg("com.android.systemui").text(Pattern.compile("(?i)got it")))?.click()
+        find(By.desc("App Library"))
+        device.waitForIdle()
+    }
+
     @Before fun openLauncher() {
         device.wakeUp()
         device.setOrientationNatural()
         val launch = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
-        val activity = instrumentation.startActivitySync(launch)
-        assertEquals(MainActivity::class.java, activity.javaClass)
-        find(label("Desk settings"))
+        assertEquals(MainActivity::class.java, instrumentation.startActivitySync(launch).javaClass)
+        ready()
     }
 
     @After fun restoreRotation() = device.unfreezeRotation()
 
+    private fun library() {
+        find(By.desc("App Library")).click()
+        find(label("All apps"))
+        device.waitForIdle()
+    }
+
     private fun openSettingsMenu(query: String) {
-        // Wait for the old adapter's tiles to disappear before looking up the result.
         val field = By.clazz(EditText::class.java)
         find(field).text = "does.not.exist"
         find(label("No matching apps"))
@@ -62,28 +73,40 @@ class LauncherTest {
     }
 
     @Test fun pinAndRotate() {
-        openSettingsMenu("com.android.settings")
-        find(label("Pin to dock")).click()
-        find(shortcut)
-        find(By.clazz(EditText::class.java)).text = ""
-        find(label("Favorites")).click()
-        find(label("All apps"))
-        find(By.clazz(EditText::class.java)).text = "Sett"
-        find(By.clazz(EditText::class.java).text("Sett"))
         assertTrue(device.displayHeight > device.displayWidth)
         screenshot("portrait")
         device.setOrientationLeft()
-        find(label("All apps"))
+        ready()
+        assertTrue(device.displayWidth > device.displayHeight)
+        screenshot("landscape")
+        library()
+        screenshot("library")
+        openSettingsMenu("com.android.settings")
+        find(label("Pin to dock")).click()
+        device.waitForIdle()
+        find(label("Favorites")).click()
+        find(By.clazz(EditText::class.java)).text = "Sett"
+        find(By.clazz(EditText::class.java).text("Sett"))
+        device.setOrientationNatural()
+        find(By.text("Favorites").selected(true))
         assertEquals("Sett", find(By.clazz(EditText::class.java)).text)
         find(tile)
+        find(By.desc("Close library")).click()
+        ready()
         find(shortcut)
-        assertTrue(device.displayWidth > device.displayHeight)
-        find(label("All apps")).click()
-        find(label("Applications"))
-        screenshot("landscape")
+        find(tile).longClick()
+        find(label("Move on Home"))
+        screenshot("edit")
+        find(label("Move on Home")).click()
+        find(By.desc("Cancel move"))
+        device.waitForIdle()
+        find(By.desc("Calendar").clazz(LinearLayout::class.java)).click()
+        assertTrue(device.wait(Until.gone(By.desc("Cancel move")), 5_000))
     }
 
     @Test fun relaunchFromDock() {
+        val calendar = find(By.desc("Calendar").clazz(LinearLayout::class.java))
+        assertTrue(find(tile).visibleCenter.y < calendar.visibleCenter.y)
         find(shortcut).click()
         find(By.pkg("com.android.settings").depth(0))
     }
@@ -91,11 +114,18 @@ class LauncherTest {
     @Test fun unpinAndRequestWindow() {
         find(shortcut).longClick()
         find(label("Unpin from dock")).click()
-        find(label("Long-press an app to pin"))
         assertTrue(device.wait(Until.gone(shortcut), 5_000))
+        find(By.desc("Recent · Settings"))
+        library()
+        find(By.desc("Desk settings")).click()
+        find(label("Afterglow")).click()
+        ready()
+        device.setOrientationLeft()
+        ready()
+        screenshot("afterglow")
+        library()
         val advertised = context.packageManager.hasSystemFeature(
             PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
-        find(By.textStartsWith(if (advertised) "Freeform advertised" else "Freeform not advertised"))
         openSettingsMenu("Settings")
         val option = if (advertised) "Request floating window" else "Floating unavailable · Open normally"
         find(By.text(option)).click()
@@ -103,7 +133,11 @@ class LauncherTest {
     }
 
     @Test fun homeChooser() {
-        find(label("Desk settings")).click()
+        assertTrue(FavoritesStore(context).sunset)
+        library()
+        find(By.desc("Desk settings")).click()
+        find(By.textContains("Freeform"))
+        screenshot("customize")
         find(label("Choose Home app")).click()
         val home = find(label("Desk Hub"))
         assertTrue(home.applicationPackage in setOf("com.android.settings", "com.android.permissioncontroller"))

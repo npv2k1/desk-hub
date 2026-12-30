@@ -15,18 +15,20 @@ class AppLauncher(private val activity: Activity) {
     fun advertisesFreeform(): Boolean =
         activity.packageManager.hasSystemFeature(PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)
 
-    fun launch(app: DesktopApp, window: Boolean): String? {
+    fun launch(app: DesktopApp, window: Boolean, onStarted: () -> Unit): String? {
         val plan = DesktopModel.launchPlan(window, advertisesFreeform())
         return try {
             if (!available(app.component)) return "App is disabled or unavailable"
             val intent = Intent.makeMainActivity(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (plan == LaunchPlan.REQUEST_BOUNDS) {
+            val feedback = if (plan == LaunchPlan.REQUEST_BOUNDS) {
                 activity.startActivity(intent, windowOptions().toBundle())
                 "Window requested. Android may open the app full screen."
             } else {
                 activity.startActivity(intent)
                 if (plan == LaunchPlan.FALLBACK) "Freeform not advertised. Opened normally." else null
             }
+            onStarted()
+            feedback
         } catch (_: PackageManager.NameNotFoundException) {
             "App is no longer installed"
         } catch (_: ActivityNotFoundException) {

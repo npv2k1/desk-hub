@@ -63,7 +63,7 @@ sleep 1
 adb exec-out screencap -p > "$out/launcher.png"
 adb shell am force-stop "$app"
 phase pinAndRotate
-for name in portrait landscape; do
+for name in portrait landscape library edit; do
   adb exec-out run-as "$app" cat "files/$name.png" > "$out/$name.png"
   file "$out/$name.png" | grep 'PNG image data'
 done
@@ -71,6 +71,8 @@ adb shell am force-stop "$app"
 phase relaunchFromDock
 adb shell am force-stop com.android.settings
 phase unpinAndRequestWindow
+adb exec-out run-as "$app" cat files/afterglow.png > "$out/afterglow.png"
+file "$out/afterglow.png" | grep "PNG image data"
 adb shell dumpsys activity activities > "$out/window-state.txt"
 grep -E 'Task\{.*com.android.settings|ResumedActivity.*com.android.settings' "$out/window-state.txt"
 if grep -Fxq 'feature:android.software.freeform_window_management' "$out/features.txt"; then
@@ -80,6 +82,8 @@ else
 fi
 adb shell am force-stop com.android.settings
 phase homeChooser
+adb exec-out run-as "$app" cat files/customize.png > "$out/customize.png"
+file "$out/customize.png" | grep "PNG image data"
 trap 'select_home "$original"' EXIT
 select_home "$app/.MainActivity"
 select_home "$original"
