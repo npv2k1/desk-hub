@@ -2,7 +2,15 @@ package app.vdaily.deskhub
 
 data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
+enum class LaunchPlan { NORMAL, FALLBACK, REQUEST_BOUNDS }
+
 object DesktopModel {
+    fun launchPlan(requestWindow: Boolean, advertised: Boolean): LaunchPlan = when {
+        !requestWindow -> LaunchPlan.NORMAL
+        advertised -> LaunchPlan.REQUEST_BOUNDS
+        else -> LaunchPlan.FALLBACK
+    }
+
     fun windowBounds(area: Bounds, position: Int): Bounds {
         val width = area.right - area.left
         val height = area.bottom - area.top

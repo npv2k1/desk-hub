@@ -1,233 +1,297 @@
 package app.vdaily.deskhub
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.Settings
-import android.text.Editable
-import android.text.TextWatcher
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.*
-import android.content.Context
+import android.view.*
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import java.time.LocalDate
+import kotlin.math.abs
 
 class MainActivity : Activity() {
-    private val ink = Color.rgb(231, 238, 246)
-    private val muted = Color.rgb(155, 172, 188)
-    private val surface = Color.rgb(26, 39, 54)
-    private val accent = Color.rgb(119, 214, 199)
-    private lateinit var launcher: AppLauncher
-    private lateinit var store: FavoritesStore
-    private lateinit var grid: GridView
-    private lateinit var dock: LinearLayout
-    private lateinit var search: EditText
-    private lateinit var heading: TextView
-    private lateinit var capability: TextView
-    private var apps = emptyList<DesktopApp>()
-    private var favorites = emptyList<String>()
-    private var showAll = true
+    internal val store by lazy { FavoritesStore(this) }
+    internal val launcher by lazy { AppLauncher(this) }
+    internal var apps = emptyMap<String, DesktopApp>()
+        private set
+    internal var page = 0
+    internal var pages = 1
+    internal var moving: String? = null
+    internal var query = ""
+    internal var onlyPins = false
+    private var inLibrary = false
+    private var today = LocalDate.now()
+    private lateinit var root: FrameLayout
+    private lateinit var content: FrameLayout
+    private var startX = 0f
+    private var startY = 0f
+    private var trackGesture = false
+    private var dragging = false
+    private val slop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        launcher = AppLauncher(this)
-        store = FavoritesStore(this)
-        favorites = store.load()
-        buildDesktop()
+    private val rollover = object : Runnable {
+        override fun run() {
+            if (today != LocalDate.now()) {
+                today = LocalDate.now()
+                if (!inLibrary) render()
+            }
+            content.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000)
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        page = state?.getInt("page") ?: 0
+        inLibrary = state?.getBoolean("library") == true
+        query = state?.getString("query").orEmpty()
+        onlyPins = state?.getBoolean("pins") == true
+        moving = state?.getString("move")
+        root = FrameLayout(this)
+        content = FrameLayout(this)
+        root.addView(Wallpaper(this, store.sunset))
+        root.addView(content)
+        configureInsets()
+        content.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) {
+                content.post { if (!inLibrary || content.childCount == 0) render() }
+            }
+        }
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        apps = AppCatalog(this).load()
-        favorites = store.load()
-        capability.text = if (launcher.supportsFreeform())
-            "Freeform available · OS decides layout" else "Native windows unavailable"
-        refresh()
+        apps = AppCatalog(this).load().associateBy { it.key }
+        store.firstRunPins(apps.values.toList())
+        if (moving?.let(apps::containsKey) != true) moving = null
+        systemBars()
+        render()
+        rollover.run()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    override fun onPause() {
+        content.removeCallbacks(rollover)
+        super.onPause()
+    }
 
-    private fun text(value: String, size: Float, color: Int = ink): TextView =
-        TextView(this).apply { text = value; textSize = size; setTextColor(color) }
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        state.putInt("page", page)
+        state.putBoolean("library", inLibrary)
+        state.putBoolean("pins", onlyPins)
+        state.putString("query", query)
+        state.putString("move", moving)
+    }
 
-    private fun round(color: Int, radius: Int = 12) =
-        GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-
-    private fun action(label: String, callback: () -> Unit): Button =
-        Button(this).apply {
-            text = label; isAllCaps = false; setTextColor(ink)
-            background = round(surface, 12)
-            minimumHeight = dp(48); minHeight = dp(48)
-            setPadding(dp(16), 0, dp(16), 0)
-            setOnClickListener { callback() }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            page = 0
+            home()
         }
+    }
 
-    private fun buildDesktop() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(11, 20, 33), Color.rgb(24, 54, 62), Color.rgb(16, 23, 39)))
-            isFocusableInTouchMode = true
-            setOnApplyWindowInsetsListener { view, insets ->
-                @Suppress("DEPRECATION")
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
+    private fun configureInsets() {
+        if (Build.VERSION.SDK_INT < 30) return
+        // Apps targeting Android 15 are already laid out edge to edge on API 35+.
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+            // Inset the controls while letting the wallpaper extend under the status bar.
+            val bottom = maxOf(bars.bottom, keyboard)
+            val lp = content.layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin != bars.left || lp.topMargin != bars.top ||
+                lp.rightMargin != bars.right || lp.bottomMargin != bottom) {
+                lp.setMargins(bars.left, bars.top, bars.right, bottom)
+                content.layoutParams = lp
+            }
+            insets
+        }
+    }
+
+    internal fun systemBars() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val bars = window.insetsController ?: return
+        bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (store.immersive && !inLibrary) bars.hide(WindowInsets.Type.navigationBars())
+        else bars.show(WindowInsets.Type.navigationBars())
+    }
+
+    internal fun changeWallpaper(sunset: Boolean) {
+        store.sunset = sunset
+        root.removeViewAt(0)
+        root.addView(Wallpaper(this, sunset), 0)
+        root.getChildAt(0).apply {
+            alpha = 0.3f
+            animate().alpha(1f).setDuration(210).start()
+        }
+    }
+
+    internal fun homeKeys() = HomeLayout.visible(store.order(), apps.keys.toList(), store.hidden())
+
+    internal fun render(direction: Int = 0, focus: Boolean = false) {
+        if (content.width == 0 || content.height == 0) return
+        val density = resources.displayMetrics.density
+        val width = (content.width / density).toInt()
+        val height = (content.height / density).toInt()
+        val screen = if (inLibrary) LibraryView(this, width, focus).view
+            else HomeView(this, width, height).view
+        content.removeAllViews()
+        content.addView(screen, MATCH, MATCH)
+        if (direction != 0) {
+            screen.alpha = 0.3f
+            screen.translationX = dp(34) * direction.toFloat()
+            screen.animate().alpha(1f).translationX(0f).setDuration(180).start()
+        }
+    }
+
+    internal fun library(search: Boolean) {
+        moving = null
+        inLibrary = true
+        systemBars()
+        render(1, search)
+    }
+
+    internal fun home() {
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(content.windowToken, 0)
+        query = ""
+        onlyPins = false
+        moving = null
+        inLibrary = false
+        systemBars()
+        render(-1)
+    }
+
+    internal fun pageBy(delta: Int) {
+        when {
+            inLibrary && delta < 0 -> home()
+            inLibrary -> return
+            page + delta >= pages && moving == null -> library(false)
+            page + delta in 0 until pages -> {
+                page += delta
+                render(delta)
             }
         }
-        setContentView(root)
-        root.addView(header())
-        root.addView(appSurface(), LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(taskbar())
-        root.requestFocus()
-        root.requestApplyInsets()
     }
 
-    private fun header(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(24), dp(12), dp(24), dp(8))
-        val labels = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(text("DESK / HUB", 23f, accent).apply { setTypeface(null, Typeface.BOLD) })
-            capability = text("", 12f, muted); addView(capability)
+    internal fun choose(app: DesktopApp) {
+        val from = moving
+        if (from == null) launch(app, false)
+        else {
+            store.order(HomeLayout.swap(homeKeys(), from, app.key))
+            stopMoving()
         }
-        addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(action("Settings") { settings() })
     }
 
-    private fun appSurface(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(24), dp(12), dp(24), dp(8))
-        heading = text("Applications", 26f).apply { setTypeface(null, Typeface.BOLD) }
-        addView(heading)
-        search = EditText(context).apply {
-            hint = "Search apps…"; setHintTextColor(muted); setTextColor(ink)
-            textSize = 16f; isSingleLine = true; background = round(surface)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            contentDescription = "Search installed apps"
+    internal fun stopMoving() {
+        moving = null
+        render()
+    }
+
+    internal fun launch(app: DesktopApp, window: Boolean) {
+        launcher.launch(app, window) { store.opened(app.key) }?.let { toast(it) }
+    }
+
+    internal fun settings() = Menus(this).settings()
+    internal fun appMenu(app: DesktopApp) = Menus(this).actions(app)
+
+    internal fun openClock() = openSystem(Intent(AlarmClock.ACTION_SHOW_ALARMS), "Clock is unavailable")
+
+    internal fun openCalendar() {
+        val time = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+            .appendPath(System.currentTimeMillis().toString()).build()
+        openSystem(Intent(Intent.ACTION_VIEW, time), "Calendar is unavailable")
+    }
+
+    internal fun chooseHome() = openSystem(Intent(Settings.ACTION_HOME_SETTINGS),
+        "Open Settings → Apps → Default apps to change Home")
+
+    internal fun info(app: DesktopApp) = openSystem(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", app.component.packageName, null)), "App info is unavailable")
+
+    private fun openSystem(intent: Intent, failure: String) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            toast(failure)
+        } catch (_: SecurityException) {
+            toast(failure)
         }
-        addView(search, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(12); bottomMargin = dp(12) })
-        search.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refreshGrid() }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        grid = GridView(context).apply {
-            numColumns = GridView.AUTO_FIT; columnWidth = dp(112)
-            horizontalSpacing = dp(10); verticalSpacing = dp(10)
-            stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            gravity = Gravity.CENTER
-            emptyView = null
+    }
+
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            startX = event.x
+            startY = event.y
+            dragging = false
+            // Leave horizontal dock scrolling to its own scroll view.
+            trackGesture = inLibrary || startY < content.bottom - dp(110)
         }
-        addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
-    }
-
-    private fun taskbar(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(12), dp(6), dp(12), dp(6)); setBackgroundColor(Color.rgb(14, 24, 35))
-        addView(action("Apps") {
-            showAll = !showAll
-            search.text.clear()
-            refreshGrid()
-        })
-        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
-        dock = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        scroll.addView(dock)
-        addView(scroll, LinearLayout.LayoutParams(0, dp(60), 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
-        addView(TextClock(context).apply {
-            format12Hour = "h:mm a"; format24Hour = "HH:mm"
-            textSize = 14f; setTextColor(ink)
-        })
-    }
-
-    private fun refresh() {
-        refreshGrid()
-        dock.removeAllViews()
-        favorites.mapNotNull { key -> apps.find { it.key == key } }.forEach { app ->
-            val shortcut = ImageButton(this).apply {
-                setImageDrawable(app.icon); scaleType = ImageView.ScaleType.FIT_CENTER
-                background = round(surface); contentDescription = app.name
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener { open(app, false) }
-                setOnLongClickListener { appMenu(app); true }
-            }
-            dock.addView(shortcut, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(6) })
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            trackGesture = false
         }
-        if (dock.childCount == 0) dock.addView(text("Long-press an app to pin", 12f, muted))
-    }
-
-    private fun refreshGrid() {
-        if (!::grid.isInitialized) return
-        heading.text = if (showAll) "Applications" else "Favorites"
-        val candidates = if (showAll) apps else favorites.mapNotNull { key -> apps.find { it.key == key } }
-        val query = search.text.toString()
-        val filtered = candidates.filter { DesktopModel.matches(it.name, it.component.packageName, query) }
-        grid.adapter = object : BaseAdapter() {
-            override fun getCount() = filtered.size
-            override fun getItem(position: Int) = filtered[position]
-            override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-                appTile(getItem(position))
+        if (!trackGesture || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) {
+            return super.dispatchTouchEvent(event)
         }
-        grid.setOnItemClickListener { _, _, p, _ -> open(filtered[p], false) }
-        grid.setOnItemLongClickListener { _, _, p, _ -> appMenu(filtered[p]); true }
-    }
-
-    private fun appTile(app: DesktopApp): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        setPadding(dp(8), dp(12), dp(8), dp(12))
-        background = round(surface, 16)
-        addView(ImageView(context).apply {
-            setImageDrawable(app.icon); scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(text(app.name, 13f).apply {
-            gravity = Gravity.CENTER; maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(-1, dp(44)))
-        layoutParams = AbsListView.LayoutParams(-1, dp(116))
-        contentDescription = app.name
-    }
-
-    private fun open(app: DesktopApp, window: Boolean) {
-        launcher.launch(app, window)?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
-    }
-
-    private fun appMenu(app: DesktopApp) {
-        val pinLabel = if (app.key in favorites) "Unpin from dock" else "Pin to dock"
-        val options = arrayOf("Open normally", "Request floating window", pinLabel, "App info")
-        AlertDialog.Builder(this).setTitle(app.name).setItems(options) { _, choice ->
-            when (choice) {
-                0 -> open(app, false)
-                1 -> open(app, true)
-                2 -> { favorites = DesktopModel.toggleFavorite(favorites, app.key); store.save(favorites); refresh() }
-                3 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    .setData(android.net.Uri.parse("package:" + app.component.packageName)))
-            }
-        }.show()
-    }
-
-    private fun settings() {
-        AlertDialog.Builder(this).setTitle("Desktop settings")
-            .setMessage("Freeform: " + (if (launcher.supportsFreeform()) "advertised by Android" else "not advertised") +
-                "\nWindow placement is a request, not a guarantee. This app does not inject input, control other tasks or change ROM settings.")
-            .setPositiveButton("Choose Home app") { _, _ -> chooseHome() }
-            .setNegativeButton("Close", null).show()
-    }
-
-    private fun chooseHome() {
-        if (Build.VERSION.SDK_INT >= 29) {
-            val manager = getSystemService(RoleManager::class.java)
-            if (manager.isRoleAvailable(RoleManager.ROLE_HOME) && !manager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                startActivityForResult(manager.createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
-                return
-            }
+        val dx = event.x - startX
+        val dy = event.y - startY
+        val horizontal = abs(dx) > slop && abs(dx) > abs(dy) * 1.5
+        val downward = !inLibrary && dy > slop && dy > abs(dx) * 1.5
+        if (!dragging && (horizontal || downward)) {
+            // Cancel the original target as soon as a pan begins, before its
+            // long-press timeout. Slow swipes must work on busy tablets too.
+            val cancel = MotionEvent.obtain(event)
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+            dragging = true
         }
-        startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        if (!dragging) return super.dispatchTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP) {
+            trackGesture = false
+            if (downward && dy > dp(80)) library(true)
+            else if (horizontal && abs(dx) > dp(76)) pageBy(if (dx < 0) 1 else -1)
+        }
+        return true
     }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when {
+            keyCode == KeyEvent.KEYCODE_ESCAPE -> back()
+            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> pageBy(1)
+            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_UP -> pageBy(-1)
+            keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed -> library(true)
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    private fun back() {
+        when {
+            moving != null -> stopMoving()
+            inLibrary -> home()
+            page != 0 -> { page = 0; render(-1) }
+            !intent.hasCategory(Intent.CATEGORY_HOME) -> moveTaskToBack(true)
+        }
+    }
+
+    @Deprecated("Compatibility for Android 8 to 12")
+    override fun onBackPressed() = back()
 }
