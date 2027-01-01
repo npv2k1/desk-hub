@@ -94,36 +94,64 @@ python3 ci/verify-apk.py
 (cd build/dist && sha256sum -c SHA256SUMS)
 ```
 
+To build and verify the R8-minified release APK locally:
+
+```sh
+./gradlew --no-daemon lintRelease assembleRelease
+python3 ci/verify-apk.py --variant release --allow-unsigned --dist-dir build/dist-release
+(cd build/dist-release && sha256sum -c SHA256SUMS)
+```
+
+To sign the release APK locally, set `ANDROID_KEYSTORE_PATH`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`
+before running `assembleRelease`, then run
+`python3 ci/verify-apk.py --variant release --dist-dir build/dist-release`.
+
 [Android checks](.github/workflows/android.yml) runs on pull requests, pushes to
 `main` and manual dispatch. Standard Ubuntu jobs use read-only repository
 permissions. Only pushes to `main` populate the Gradle cache. The build checks
-the packaged manifest, both entry points, version, permissions and debug
-signature. The filename identifies the checked-out commit, which is the test
-merge commit on a PR. Logs and test reports are uploaded even on build failure.
+the packaged manifest, both entry points, version, permissions, debug signature
+and the unsigned release APK build. The filename identifies the checked-out
+commit, which is the test merge commit on a PR. Logs and test reports are
+uploaded even on build failure.
 
-The smoke job installs that same APK and its matching test APK on a disposable
-English AOSP 35 tablet. It exercises search, rotation, pinning, process restart,
-Home arrangement, recent apps, wallpaper selection, normal launch, unpinning,
-the window option and the system Home chooser. ADB selects Desk Hub as Home
-**only on that AVD**, checks the Home key, captures `default-home.png` and
-restores the original launcher. Inspect the `tablet-evidence` artifact for
-screenshots, feature flags, actual task state and test logs. The instrumentation
-APK expires after one day. All other artifacts expire after three days.
+The smoke job installs that same debug APK and its matching test APK on a
+disposable English AOSP 35 tablet. It exercises search, rotation, pinning,
+process restart, Home arrangement, recent apps, wallpaper selection, normal
+launch, unpinning, the window option and the system Home chooser. ADB selects
+Desk Hub as Home **only on that AVD**, checks the Home key, captures
+`default-home.png` and restores the original launcher. Inspect the
+`tablet-evidence` artifact for screenshots, feature flags, actual task state and
+test logs. The instrumentation APK expires after one day. All other CI artifacts
+expire after three days.
 
 ## Release policy
 
-Only the owner should create a `v<versionName>` tag after approving a candidate.
-The [draft workflow](.github/workflows/release.yml) checks a new owner-created tag
-against the packaged version, reruns the build and tablet tests, then verifies
-the checksum again. Only the final job can write a draft prerelease. It attaches
-the tested debug APK and checksum. Publication needs separate owner approval.
-There is no Play upload or stable signing key in CI.
+The [release workflow](.github/workflows/release.yml) runs on owner-created
+`v<versionName>` tags or manual `workflow_dispatch` (with optional
+`create_release` and `draft` inputs). It reruns Android checks and AOSP tablet
+smoke tests, builds the R8-minified release APK, verifies the manifest and
+checksums, and uploads the release artifact (14-day retention).
 
-For a future stable release, obtain approval for an owner-controlled signing
-key, keep an encrypted backup offline, and keep private key material out of Git
-and PR jobs. Sign the reviewed release build in a restricted environment. Verify
-the certificate fingerprint against an independently recorded value and test
-an upgrade from the prior stable version before publishing.
+Configure these four GitHub Actions repository secrets to produce signed release
+APKs automatically (all four must be set together; partial configuration fails
+the build):
+
+- `ANDROID_KEYSTORE_BASE64` (base64-encoded `.jks` / `.p12` keystore)
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+When all four secrets are present, the workflow signs the release APK, verifies
+it with `apksigner` against a non-debug certificate, logs the certificate
+SHA-256 fingerprint, and attaches the signed APK and `SHA256SUMS` to the GitHub
+Release. When none are set, it attaches the unsigned R8-minified release APK
+alongside the AOSP-tested debug preview APK to a draft prerelease.
+
+Keep an encrypted offline backup of your release keystore, keep private key
+material out of Git and PR jobs, verify the certificate fingerprint against an
+independently recorded value, and test an upgrade from the prior stable version
+before publishing. There is no Play upload in CI.
 
 ## Roadmap
 

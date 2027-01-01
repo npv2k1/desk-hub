@@ -1,36 +1,192 @@
-name: Draft debug preview
+name: Build and release APK
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: Create a GitHub Release in addition to uploading APK artifacts
+        type: boolean
+        default: false
+      draft:
+        description: Mark manually created GitHub Release as draft
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   checks:
-    if: github.event.created && github.actor == github.repository_owner
+    if: (github.event_name == 'workflow_dispatch' || github.event.created) && github.actor == github.repository_owner
     uses: ./.github/workflows/android.yml
 
-  draft:
+  build-release:
     needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.release_apk.outputs.artifact }}
+      apk_name: ${{ steps.release_apk.outputs.apk_name }}
+      version: ${{ steps.release_apk.outputs.version }}
+      sha256: ${{ steps.release_apk.outputs.sha256 }}
+      signed: ${{ steps.release_apk.outputs.signed }}
+      cert_sha256: ${{ steps.release_apk.outputs.cert_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify Gradle 8.10.2 wrapper and distribution pin
+        run: bash ci/verify-wrapper.sh
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          validate-wrappers: true
+          cache-provider: basic
+          cache-read-only: true
+      - name: Install Android SDK and build tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Build and verify release APK
+        id: release_apk
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          count=0
+          [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]] && count=$((count + 1)) || true
+          [[ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]] && count=$((count + 1)) || true
+          [[ -n "${ANDROID_KEY_ALIAS:-}" ]] && count=$((count + 1)) || true
+          [[ -n "${ANDROID_KEY_PASSWORD:-}" ]] && count=$((count + 1)) || true
+
+          if (( count > 0 && count < 4 )); then
+            echo "Incomplete signing configuration: configure all 4 secrets together (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)." >&2
+            exit 1
+          fi
+
+          mkdir -p build
+          if (( count == 4 )); then
+            keystore="$RUNNER_TEMP/release-keystore.jks"
+            cleanup() { rm -f "$keystore"; }
+            trap cleanup EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore"
+            chmod 600 "$keystore"
+            export ANDROID_KEYSTORE_PATH="$keystore"
+            ./gradlew --no-daemon lintRelease assembleRelease 2>&1 | tee build/gradle-release.log
+            python3 ci/verify-apk.py --variant release --dist-dir build/dist-release 2>&1 | tee build/verification-release.log
+          else
+            echo "No release signing secrets configured; building unsigned release APK."
+            ./gradlew --no-daemon lintRelease assembleRelease 2>&1 | tee build/gradle-release.log
+            python3 ci/verify-apk.py --variant release --allow-unsigned --dist-dir build/dist-release 2>&1 | tee build/verification-release.log
+          fi
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.release_apk.outputs.artifact }}
+          path: build/dist-release/
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [checks, build-release]
+    if: github.event_name == 'push' || inputs.create_release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Download release APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build-release.outputs.artifact }}
+          path: dist-release
+      - name: Download tested debug APK artifact when release is unsigned
+        if: needs.build-release.outputs.signed != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.checks.outputs.artifact }}
-          path: dist
-      - name: Verify checksum and create an unpublished preview
-        working-directory: dist
+          path: dist-debug
+      - name: Verify checksums and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          RELEASE_VERSION: ${{ needs.build-release.outputs.version }}
+          RELEASE_APK_NAME: ${{ needs.build-release.outputs.apk_name }}
+          RELEASE_SHA256: ${{ needs.build-release.outputs.sha256 }}
+          RELEASE_SIGNED: ${{ needs.build-release.outputs.signed }}
+          RELEASE_CERT_SHA256: ${{ needs.build-release.outputs.cert_sha256 }}
         run: |
-          sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft --prerelease \
-            --title "Desk Hub $GITHUB_REF_NAME · debug preview" \
-            --notes "Temporary debug signature. A clean install may be required. Window placement depends on Android." \
+          set -euo pipefail
+          (cd dist-release && sha256sum -c SHA256SUMS)
+          mkdir -p release-assets
+          cp dist-release/*.apk release-assets/
+          if [[ "$RELEASE_SIGNED" != "true" ]]; then
+            (cd dist-debug && sha256sum -c SHA256SUMS)
+            cp dist-debug/*.apk release-assets/
+          fi
+          (cd release-assets && sha256sum ./*.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+            ref_flags=(--verify-tag)
+            if [[ "$RELEASE_SIGNED" == "true" ]]; then
+              release_flags=()
+            else
+              release_flags=(--draft --prerelease)
+            fi
+          else
+            tag="v${RELEASE_VERSION}"
+            ref_flags=(--target "$GITHUB_SHA")
+            release_flags=()
+            if [[ "$INPUT_DRAFT" == "true" ]]; then
+              release_flags+=(--draft)
+            fi
+            if [[ "$RELEASE_SIGNED" != "true" ]]; then
+              release_flags+=(--prerelease)
+            fi
+          fi
+
+          if [[ "$RELEASE_SIGNED" == "true" ]]; then
+            title="Desk Hub $tag"
+            notes="$(printf '%s\n' \
+              "Signed release APK verified by Android checks and AOSP tablet smoke tests." \
+              "" \
+              "- APK: \`$RELEASE_APK_NAME\`" \
+              "- SHA-256: \`$RELEASE_SHA256\`" \
+              "- Signing cert SHA-256: \`$RELEASE_CERT_SHA256\`")"
+          else
+            title="Desk Hub $tag · unsigned release + debug preview"
+            notes="$(printf '%s\n' \
+              "Release signing secrets are not configured in this repository yet." \
+              "Attached artifacts:" \
+              "- \`$RELEASE_APK_NAME\` (R8-minified, **unsigned** — sign before installing)" \
+              "- Tested debug APK (temporary debug signature; clean install may be required)" \
+              "" \
+              "To publish signed release APKs automatically, configure these repository secrets:" \
+              "- \`ANDROID_KEYSTORE_BASE64\`" \
+              "- \`ANDROID_KEYSTORE_PASSWORD\`" \
+              "- \`ANDROID_KEY_ALIAS\`" \
+              "- \`ANDROID_KEY_PASSWORD\`")"
+          fi
+
+          cd release-assets
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            "${ref_flags[@]}" "${release_flags[@]}" \
+            --title "$title" \
+            --notes "$notes" \
             ./*.apk SHA256SUMS

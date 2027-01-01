@@ -50,11 +50,19 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Lint, unit tests and debug build
         run: |
+          set -o pipefail
           mkdir -p build
           ./gradlew --no-daemon --continue lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest 2>&1 | tee build/gradle.log
       - name: Verify packaged manifest, signature and checksum
         id: verify
-        run: python3 ci/verify-apk.py 2>&1 | tee build/verification.log
+        run: |
+          set -o pipefail
+          python3 ci/verify-apk.py 2>&1 | tee build/verification.log
+      - name: Lint, build and verify unsigned release APK
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --continue lintRelease assembleRelease 2>&1 | tee build/gradle-release.log
+          python3 ci/verify-apk.py --variant release --allow-unsigned --dist-dir build/dist-release 2>&1 | tee build/verification-release.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.verify.outputs.artifact }}
