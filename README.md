@@ -3,7 +3,13 @@
 Desk Hub is an Android Home launcher for tablets, including devices such as
 HONOR Pad 10 that may ship without PC Mode. It works entirely on the device.
 
-## Preview 0.2.0
+## Preview 0.3.0
+
+Desk Hub 0.3.0 is rebuilt with **Jetpack Compose + Material 3 Expressive**,
+supporting adaptive/monochrome launcher icons, Material You dynamic color,
+live device wallpaper (`FLAG_SHOW_WALLPAPER`), horizontal spring paging,
+folders, Android app shortcuts, optional notification badges, optional usage
+suggestions, and an optional hosted Android AppWidget.
 
 ![Desk Hub Home in landscape on an Android 15 tablet](docs/screenshots/landscape.png)
 
@@ -11,11 +17,8 @@ HONOR Pad 10 that may ship without PC Mode. It works entirely on the device.
 [Long-press menu](docs/screenshots/edit.png) · [Afterglow with recent apps](docs/screenshots/afterglow.png)
 
 These [AOSP 35 screenshots](https://github.com/npv2k1/desk-hub/actions/runs/52807454723)
-show installed apps on a disposable emulator at 1280 × 800 and 800 × 1280.
-Tide and Afterglow are original gradients drawn locally with Android Canvas.
-The design draws on Apple's guidance on [Home organization](https://support.apple.com/guide/ipad/customize-apps-and-widgets-on-the-home-screen-ipad1b2665da/ipados)
-and [visual layers](https://developer.apple.com/design/human-interface-guidelines/materials).
-Icons come from the Android apps on your device.
+are from the previous 0.2.0 Views release; new Compose screenshots are captured
+by the AOSP tablet smoke test job on GitHub Actions.
 
 ## Try the debug preview
 
@@ -27,34 +30,34 @@ update with a different signer. Uninstalling clears local preferences.
 
 Open **Desk Hub** from your current launcher to try it before changing Home.
 
-- **Home** shows a local clock and, on larger screens, a live week calendar.
-  Tap either to open a compatible clock or calendar app. Swipe horizontally
-  between pages, or tap the dots to advance to the next page.
+- **Home** shows a bold tabular clock, quick-status pills (battery, Wi-Fi,
+  notification shade, search), and on larger screens a live week calendar.
+  Swipe horizontally with spring physics between pages, pull down on the left
+  for search, or pull down on the top-right to expand notifications.
 - **App Library** opens from the grid button at the right of the dock or
-  after the last Home page. Swipe down on Home, tap the magnifier or use
-  Ctrl+F to search by name or package. Enter opens a single match. Favorites
-  and the current search survive rotation.
-- **Editing** starts with a long press on an icon or Shift+F10 on a focused
-  grid item. Choose **Move on Home** and tap a second icon to swap positions.
-  **Remove from Home** keeps the app installed and available in App Library,
-  where you can add it back. Use **Pin to dock** and **Unpin from dock** to
-  change shortcuts. Positions and pins persist across restarts.
-- **The floating dock** starts with shortcuts chosen from installed apps.
-  Its recent section shows up to three other apps opened via Desk Hub.
-  Turning off recent apps clears this local history. Android controls the
-  system taskbar. Desk Hub's dock appears only on Home.
-- **Desk settings** opens from the sliders in App Library or by holding empty
-  Home space. Select a wallpaper, adjust recent apps or choose whether to
-  hide navigation on Home on Android 11+. Swipe from the system edge to
-  reveal hidden navigation. Android may show a one-time full-screen tip or
-  keep its own controls visible.
+  vertical swipe. Search by name or package with All, Favorites, Recent, and
+  Work Profile filters. Enter opens a single match.
+- **Editing & Folders** starts with a long press on an icon or Shift+F10.
+  The Material 3 bottom sheet exposes dynamic app shortcuts, dock pinning,
+  Home reordering, folder grouping, Hide/Show, freeform window request, App info,
+  and Uninstall for non-system apps.
+- **The floating dock** is an expressive Material 3 toolbar showing pinned
+  shortcuts and up to three recent/suggested apps.
+- **Desk settings** opens from App Library or by holding empty Home space.
+  Choose Tide, Afterglow, Aurora, or Device wallpaper, toggle Material You
+  dynamic color, adjust grid density (Comfort / Balanced / Dense), manage an
+  optional Android widget, and grant optional Notification/Usage access.
 
 Use **Desk settings → Choose Home app** to select Desk Hub and press Home.
 To switch back, use the same screen or **Settings → Apps → Default apps →
 Home app** and select your previous launcher. Names vary by ROM.
 
-Desk Hub requests no permissions. There is no network access, analytics,
-accessibility service, system overlay, root access or hidden API dependency.
+Desk Hub stays **100% offline** (no `INTERNET` permission, analytics, or root).
+It declares only local launcher permissions for personal use:
+`QUERY_ALL_PACKAGES`, `REQUEST_DELETE_PACKAGES`, `EXPAND_STATUS_BAR`,
+`SET_WALLPAPER`, `SET_WALLPAPER_HINTS`, `VIBRATE`, `ACCESS_WIFI_STATE`,
+`ACCESS_NETWORK_STATE`, `PACKAGE_USAGE_STATS` (optional user grant), and an
+optional `NotificationListenerService` for unread icon badges.
 
 ## HONOR Pad 10 and MagicOS
 

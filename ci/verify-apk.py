@@ -16,6 +16,18 @@ DEBUG_APK = Path("app/build/outputs/apk/debug/app-debug.apk")
 RELEASE_APK = Path("app/build/outputs/apk/release/app-release.apk")
 RELEASE_UNSIGNED_APK = Path("app/build/outputs/apk/release/app-release-unsigned.apk")
 DEBUG_DN_PATTERN = r"(?:^|, )CN=Android Debug(?:,|$)"
+ALLOWED_PERMISSIONS = {
+    "android.permission.QUERY_ALL_PACKAGES",
+    "android.permission.REQUEST_DELETE_PACKAGES",
+    "android.permission.EXPAND_STATUS_BAR",
+    "android.permission.SET_WALLPAPER",
+    "android.permission.SET_WALLPAPER_HINTS",
+    "android.permission.VIBRATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.PACKAGE_USAGE_STATS",
+    f"{APP_ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+}
 
 
 def check(ok, message):
@@ -61,7 +73,10 @@ def verify_manifest(xml, version, code, variant):
         check(debuggable == "true", "Expected debug build")
     else:
         check(debuggable != "true", "Release APK must not be debuggable")
-    check(not root.findall("uses-permission"), "Review changes to the permission-free launcher")
+    declared = {p.get(ANDROID + "name") for p in root.findall("uses-permission")}
+    unexpected = sorted(p for p in declared if p not in ALLOWED_PERMISSIONS)
+    check(not unexpected, f"Unexpected permissions in manifest: {unexpected}")
+    check("android.permission.INTERNET" not in declared, "INTERNET permission is not allowed")
     main = next((a for a in root.findall("application/activity")
                  if a.get(ANDROID + "name") == APP_ID + ".MainActivity"), None)
     check(main is not None and main.get(ANDROID + "exported") == "true", "Missing exported MainActivity")

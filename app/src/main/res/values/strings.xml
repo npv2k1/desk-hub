@@ -1,12 +1,14 @@
 <resources>
     <string name="app_name">Desk Hub</string>
+    <string name="notification_listener_label">Desk Hub notification badges</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">#00000000</item>
         <item name="android:navigationBarColor">#00000000</item>
-        <item name="android:colorAccent">#77D6C7</item>
+        <item name="android:colorAccent">#8CECE2</item>
         <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:windowBackground">#18265D</item>
+        <item name="android:windowBackground">#0E132B</item>
+        <item name="android:windowShowWallpaper">false</item>
     </style>
 </resources>

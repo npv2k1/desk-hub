@@ -1,227 +1,666 @@
 package app.vdaily.deskhub
 
-import android.app.Activity
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.UserHandle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
-import android.view.*
-import android.view.inputmethod.InputMethodManager
-import android.widget.FrameLayout
+import android.view.KeyEvent
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import app.vdaily.deskhub.ui.AppActionSheet
+import app.vdaily.deskhub.ui.DeskHubTheme
+import app.vdaily.deskhub.ui.DeskMotion
+import app.vdaily.deskhub.ui.HomeScreen
+import app.vdaily.deskhub.ui.LibraryFilter
+import app.vdaily.deskhub.ui.LibraryScreen
+import app.vdaily.deskhub.ui.SettingsSheet
+import app.vdaily.deskhub.ui.WallpaperCanvas
 import java.time.LocalDate
-import kotlin.math.abs
+import java.time.LocalTime
+import java.util.UUID
+import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
-    internal val store by lazy { FavoritesStore(this) }
-    internal val launcher by lazy { AppLauncher(this) }
-    internal var apps = emptyMap<String, DesktopApp>()
-        private set
-    internal var page = 0
-    internal var pages = 1
-    internal var moving: String? = null
-    internal var query = ""
-    internal var onlyPins = false
-    private var inLibrary = false
-    private var today = LocalDate.now()
-    private lateinit var root: FrameLayout
-    private lateinit var content: FrameLayout
-    private var startX = 0f
-    private var startY = 0f
-    private var trackGesture = false
-    private var dragging = false
-    private val slop by lazy { ViewConfiguration.get(this).scaledTouchSlop }
+class MainActivity : ComponentActivity() {
+    private val store by lazy { FavoritesStore(this) }
+    private val launcher by lazy { AppLauncher(this) }
+    private val catalog by lazy { AppCatalog(this) }
+    private val widgetHost by lazy { WidgetHostManager(this) }
+    private val executor = Executors.newSingleThreadExecutor()
 
-    private val rollover = object : Runnable {
-        override fun run() {
-            if (today != LocalDate.now()) {
-                today = LocalDate.now()
-                if (!inLibrary) render()
+    private var apps by mutableStateOf<Map<String, DesktopApp>>(emptyMap())
+    private var orderKeys by mutableStateOf<List<String>>(emptyList())
+    private var pinnedKeys by mutableStateOf<List<String>>(emptyList())
+    private var hiddenKeys by mutableStateOf<Set<String>>(emptySet())
+    private var historyKeys by mutableStateOf<List<String>>(emptyList())
+    private var usageRecentKeys by mutableStateOf<List<String>>(emptyList())
+    private var folders by mutableStateOf<List<AppFolder>>(emptyList())
+
+    private var wallpaperMode by mutableStateOf(WallpaperMode.TIDE)
+    private var dynamicColor by mutableStateOf(true)
+    private var gridDensity by mutableStateOf(GridDensity.BALANCED)
+    private var showRecent by mutableStateOf(true)
+    private var immersiveMode by mutableStateOf(true)
+    private var showDashboard by mutableStateOf(true)
+
+    private var currentPage by mutableIntStateOf(0)
+    private var inLibrary by mutableStateOf(false)
+    private var focusSearch by mutableStateOf(false)
+    private var query by mutableStateOf("")
+    private var libraryFilter by mutableStateOf(LibraryFilter.ALL)
+    private var movingKey by mutableStateOf<String?>(null)
+    private var selectedApp by mutableStateOf<DesktopApp?>(null)
+    private var selectedShortcuts by mutableStateOf<List<ShortcutInfo>>(emptyList())
+    private var showSettings by mutableStateOf(false)
+
+    private var nowTime by mutableStateOf(LocalTime.now())
+    private var today by mutableStateOf(LocalDate.now())
+    private var status by mutableStateOf(DeviceStatus())
+    private var activeWidgetId by mutableIntStateOf(-1)
+    private var appWidgetView by mutableStateOf<AppWidgetHostView?>(null)
+    private var pendingWidgetId: Int = -1
+
+    private val pickWidgetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val widgetId = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId) ?: pendingWidgetId
+        if (result.resultCode == RESULT_OK && widgetId != -1) {
+            val info = widgetHost.getProviderInfo(widgetId)
+            val configureIntent = info?.let { widgetHost.configureWidgetIntent(widgetId, it) }
+            if (configureIntent != null) {
+                pendingWidgetId = widgetId
+                runCatching { configureWidgetLauncher.launch(configureIntent) }
+                    .onFailure { finishWidgetBinding(widgetId) }
+            } else {
+                finishWidgetBinding(widgetId)
             }
-            content.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000)
+        } else {
+            widgetHost.deleteId(widgetId)
+            pendingWidgetId = -1
         }
     }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        page = state?.getInt("page") ?: 0
-        inLibrary = state?.getBoolean("library") == true
-        query = state?.getString("query").orEmpty()
-        onlyPins = state?.getBoolean("pins") == true
-        moving = state?.getString("move")
-        root = FrameLayout(this)
-        content = FrameLayout(this)
-        root.addView(Wallpaper(this, store.sunset))
-        root.addView(content)
-        configureInsets()
-        content.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-            if (r - l != or - ol || b - t != ob - ot) {
-                content.post { if (!inLibrary || content.childCount == 0) render() }
+    private val configureWidgetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val widgetId = result.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId) ?: pendingWidgetId
+        if (result.resultCode == RESULT_OK && widgetId != -1) {
+            finishWidgetBinding(widgetId)
+        } else {
+            widgetHost.deleteId(widgetId)
+            pendingWidgetId = -1
+        }
+    }
+
+    private val launcherCallback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = reloadCatalog()
+        override fun onPackageAdded(packageName: String, user: UserHandle) = reloadCatalog()
+        override fun onPackageChanged(packageName: String, user: UserHandle) = reloadCatalog()
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = reloadCatalog()
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = reloadCatalog()
+    }
+
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_TIME_TICK,
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+                Intent.ACTION_DATE_CHANGED,
+                -> {
+                    nowTime = LocalTime.now()
+                    today = LocalDate.now()
+                }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    status = SystemStatus.read(this@MainActivity)
+                }
             }
         }
-        setContentView(root)
-        if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        super.onCreate(savedInstanceState)
+
+        loadPreferences()
+        savedInstanceState?.let { state ->
+            currentPage = state.getInt("page", 0)
+            inLibrary = state.getBoolean("library", false)
+            query = state.getString("query").orEmpty()
+            libraryFilter = LibraryFilter.fromId(state.getString("filter"))
+            movingKey = state.getString("move")
         }
+        applyWallpaperWindowFlag()
+        if (activeWidgetId != -1) {
+            appWidgetView = widgetHost.createView(this, activeWidgetId)
+        }
+
+        getSystemService(LauncherApps::class.java)?.registerCallback(launcherCallback)
+        reloadCatalog()
+
+        setContent {
+            val badgeCounts by NotificationBadgeStore.counts.collectAsState()
+            val notificationTotal by NotificationBadgeStore.totalCount.collectAsState()
+
+            val visibleKeys = HomeLayout.visible(orderKeys, apps.keys.toList(), hiddenKeys)
+            val homeItems = HomeLayout.homeEntries(visibleKeys, folders)
+            val pinnedApps = pinnedKeys.mapNotNull(apps::get)
+            val combinedHistory = if (showRecent) (historyKeys + usageRecentKeys).distinct() else emptyList()
+            val recentDockKeys = HomeLayout.dockHistory(combinedHistory, pinnedKeys, apps.keys)
+            val recentApps = recentDockKeys.mapNotNull(apps::get)
+
+            DeskHubTheme(
+                wallpaperMode = wallpaperMode,
+                dynamicColor = dynamicColor,
+            ) {
+                BackHandler(
+                    enabled = selectedApp != null || showSettings || movingKey != null || inLibrary || currentPage != 0,
+                ) { handleBack() }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics { testTagsAsResourceId = true },
+                ) {
+                    val blurHome = inLibrary && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (blurHome) Modifier.blur(20.dp) else Modifier),
+                    ) {
+                        WallpaperCanvas(
+                            mode = wallpaperMode,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        HomeScreen(
+                            apps = apps,
+                            homeItems = homeItems,
+                            pinnedApps = pinnedApps,
+                            recentApps = recentApps,
+                            badgeCounts = badgeCounts,
+                            notificationTotal = notificationTotal,
+                            status = status,
+                            gridDensity = gridDensity,
+                            showDashboard = showDashboard,
+                            movingKey = movingKey,
+                            currentPage = currentPage,
+                            nowTime = nowTime,
+                            today = today,
+                            appWidgetView = appWidgetView,
+                            onPageChanged = { currentPage = it },
+                            onAppClick = ::chooseApp,
+                            onAppLongClick = ::openAppMenu,
+                            onCancelMove = { movingKey = null },
+                            onOpenLibrary = { openSearch -> openLibrary(openSearch) },
+                            onOpenSettings = {
+                                status = SystemStatus.read(this@MainActivity)
+                                showSettings = true
+                            },
+                            onOpenClock = ::openClock,
+                            onOpenCalendar = ::openCalendar,
+                            onExpandNotifications = ::expandNotifications,
+                            onRenameFolder = ::renameFolder,
+                            onRemoveFromFolder = ::removeFromFolder,
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = inLibrary,
+                        enter = fadeIn(DeskMotion.effectsSpring()) +
+                            slideInVertically(DeskMotion.spatialSpring()) { it / 12 },
+                        exit = fadeOut(DeskMotion.effectsSpring()) +
+                            slideOutVertically(DeskMotion.spatialSpring()) { it / 12 },
+                    ) {
+                        LibraryScreen(
+                            apps = apps,
+                            pinnedKeys = pinnedKeys,
+                            recentKeys = combinedHistory,
+                            badgeCounts = badgeCounts,
+                            query = query,
+                            filter = libraryFilter,
+                            focusSearch = focusSearch,
+                            onQueryChange = { query = it },
+                            onFilterChange = { libraryFilter = it },
+                            onAppClick = ::chooseApp,
+                            onAppLongClick = ::openAppMenu,
+                            onOpenSettings = {
+                                status = SystemStatus.read(this@MainActivity)
+                                showSettings = true
+                            },
+                            onClose = ::returnHome,
+                        )
+                    }
+
+                    selectedApp?.let { app ->
+                        AppActionSheet(
+                            app = app,
+                            pinned = app.key in pinnedKeys,
+                            hidden = app.key in hiddenKeys,
+                            advertisesFreeform = launcher.advertisesFreeform(),
+                            shortcuts = selectedShortcuts,
+                            folders = folders,
+                            onDismiss = {
+                                selectedApp = null
+                                selectedShortcuts = emptyList()
+                            },
+                            onTogglePin = { togglePin(app.key) },
+                            onMoveOnHome = { startMove(app.key) },
+                            onToggleHidden = { toggleHidden(app.key) },
+                            onOpenNormal = { launchApp(app, false) },
+                            onOpenWindow = { launchApp(app, true) },
+                            onAppInfo = { openAppInfo(app) },
+                            onUninstall = { launcher.uninstall(app.component.packageName)?.let(::toast) },
+                            onLaunchShortcut = { shortcut ->
+                                launcher.launchShortcut(shortcut)?.let(::toast)
+                            },
+                            onCreateFolderWithApp = { name -> createFolder(name, app.key) },
+                            onAddToFolder = { folderId -> addToFolder(folderId, app.key) },
+                            onRemoveFromFolder = { folderId -> removeFromFolder(folderId, app.key) },
+                        )
+                    }
+
+                    if (showSettings) {
+                        SettingsSheet(
+                            wallpaperMode = wallpaperMode,
+                            dynamicColor = dynamicColor,
+                            gridDensity = gridDensity,
+                            showRecent = showRecent,
+                            immersive = immersiveMode,
+                            showDashboard = showDashboard,
+                            hasWidget = activeWidgetId != -1,
+                            advertisesFreeform = launcher.advertisesFreeform(),
+                            status = status,
+                            onDismiss = { showSettings = false },
+                            onSelectWallpaper = ::selectWallpaper,
+                            onPickSystemWallpaper = ::pickSystemWallpaper,
+                            onDynamicColorChange = {
+                                dynamicColor = it
+                                store.dynamicColor = it
+                            },
+                            onGridDensityChange = {
+                                gridDensity = it
+                                store.gridDensity = it
+                            },
+                            onShowRecentChange = {
+                                showRecent = it
+                                store.showRecent = it
+                                if (!it) {
+                                    historyKeys = emptyList()
+                                    usageRecentKeys = emptyList()
+                                }
+                            },
+                            onImmersiveChange = {
+                                immersiveMode = it
+                                store.immersive = it
+                                applySystemBars()
+                            },
+                            onShowDashboardChange = {
+                                showDashboard = it
+                                store.showDashboard = it
+                            },
+                            onAddWidget = ::startPickWidget,
+                            onRemoveWidget = ::removeWidget,
+                            onChooseHome = ::chooseHome,
+                            onOpenNotificationAccess = ::openNotificationAccessSettings,
+                            onOpenUsageAccess = ::openUsageAccessSettings,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        widgetHost.startListening()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            systemReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(systemReceiver) }
+        widgetHost.stopListening()
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
-        apps = AppCatalog(this).load().associateBy { it.key }
-        store.firstRunPins(apps.values.toList())
-        if (moving?.let(apps::containsKey) != true) moving = null
-        systemBars()
-        render()
-        rollover.run()
+        nowTime = LocalTime.now()
+        today = LocalDate.now()
+        status = SystemStatus.read(this)
+        applySystemBars()
+        reloadCatalog()
     }
 
-    override fun onPause() {
-        content.removeCallbacks(rollover)
-        super.onPause()
+    override fun onDestroy() {
+        runCatching { getSystemService(LauncherApps::class.java)?.unregisterCallback(launcherCallback) }
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
-    override fun onSaveInstanceState(state: Bundle) {
-        super.onSaveInstanceState(state)
-        state.putInt("page", page)
-        state.putBoolean("library", inLibrary)
-        state.putBoolean("pins", onlyPins)
-        state.putString("query", query)
-        state.putString("move", moving)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("page", currentPage)
+        outState.putBoolean("library", inLibrary)
+        outState.putString("query", query)
+        outState.putString("filter", libraryFilter.id)
+        outState.putString("move", movingKey)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
-            page = 0
-            home()
+            currentPage = 0
+            returnHome()
         }
     }
 
-    private fun configureInsets() {
-        if (Build.VERSION.SDK_INT < 30) return
-        // Apps targeting Android 15 are already laid out edge to edge on API 35+.
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
-            // Inset the controls while letting the wallpaper extend under the status bar.
-            val bottom = maxOf(bars.bottom, keyboard)
-            val lp = content.layoutParams as FrameLayout.LayoutParams
-            if (lp.leftMargin != bars.left || lp.topMargin != bars.top ||
-                lp.rightMargin != bars.right || lp.bottomMargin != bottom) {
-                lp.setMargins(bars.left, bars.top, bars.right, bottom)
-                content.layoutParams = lp
-            }
-            insets
-        }
-    }
-
-    internal fun systemBars() {
-        if (Build.VERSION.SDK_INT < 30) return
-        val bars = window.insetsController ?: return
-        bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (store.immersive && !inLibrary) bars.hide(WindowInsets.Type.navigationBars())
-        else bars.show(WindowInsets.Type.navigationBars())
-    }
-
-    internal fun changeWallpaper(sunset: Boolean) {
-        store.sunset = sunset
-        root.removeViewAt(0)
-        root.addView(Wallpaper(this, sunset), 0)
-        root.getChildAt(0).apply {
-            alpha = 0.3f
-            animate().alpha(1f).setDuration(210).start()
-        }
-    }
-
-    internal fun homeKeys() = HomeLayout.visible(store.order(), apps.keys.toList(), store.hidden())
-
-    internal fun render(direction: Int = 0, focus: Boolean = false) {
-        if (content.width == 0 || content.height == 0) return
-        val density = resources.displayMetrics.density
-        val width = (content.width / density).toInt()
-        val height = (content.height / density).toInt()
-        val screen = if (inLibrary) LibraryView(this, width, focus).view
-            else HomeView(this, width, height).view
-        content.removeAllViews()
-        content.addView(screen, MATCH, MATCH)
-        if (direction != 0) {
-            screen.alpha = 0.3f
-            screen.translationX = dp(34) * direction.toFloat()
-            screen.animate().alpha(1f).translationX(0f).setDuration(180).start()
-        }
-    }
-
-    internal fun library(search: Boolean) {
-        moving = null
-        inLibrary = true
-        systemBars()
-        render(1, search)
-    }
-
-    internal fun home() {
-        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(content.windowToken, 0)
-        query = ""
-        onlyPins = false
-        moving = null
-        inLibrary = false
-        systemBars()
-        render(-1)
-    }
-
-    internal fun pageBy(delta: Int) {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when {
-            inLibrary && delta < 0 -> home()
-            inLibrary -> return
-            page + delta >= pages && moving == null -> library(false)
-            page + delta in 0 until pages -> {
-                page += delta
-                render(delta)
+            keyCode == KeyEvent.KEYCODE_ESCAPE -> handleBack()
+            keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed -> openLibrary(true)
+            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> currentPage++
+            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_UP -> currentPage = (currentPage - 1).coerceAtLeast(0)
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    private fun loadPreferences() {
+        orderKeys = store.order()
+        pinnedKeys = store.pins()
+        hiddenKeys = store.hidden()
+        historyKeys = store.history()
+        folders = store.folders()
+        wallpaperMode = store.wallpaperMode
+        dynamicColor = store.dynamicColor
+        gridDensity = store.gridDensity
+        showRecent = store.showRecent
+        immersiveMode = store.immersive
+        showDashboard = store.showDashboard
+        activeWidgetId = store.appWidgetId
+    }
+
+    private fun reloadCatalog() {
+        executor.execute {
+            val loadedList = catalog.load()
+            val loadedMap = loadedList.associateBy { it.key }
+            val byPackage = loadedList.filterNot { it.isWorkProfile }.associateBy { it.component.packageName }
+            val usageKeys = if (showRecent) SystemStatus.recentFromUsageStats(this, byPackage) else emptyList()
+            runOnUiThread {
+                apps = loadedMap
+                store.firstRunPins(loadedList)
+                pinnedKeys = store.pins()
+                orderKeys = store.order()
+                hiddenKeys = store.hidden()
+                historyKeys = store.history()
+                usageRecentKeys = usageKeys
+                val cleanedFolders = DesktopModel.removeMissingAppsFromFolders(folders, loadedMap.keys)
+                if (cleanedFolders != folders) {
+                    folders = cleanedFolders
+                    store.folders(cleanedFolders)
+                }
+                if (movingKey?.let(loadedMap::containsKey) != true) movingKey = null
             }
         }
     }
 
-    internal fun choose(app: DesktopApp) {
-        val from = moving
-        if (from == null) launch(app, false)
-        else {
-            store.order(HomeLayout.swap(homeKeys(), from, app.key))
-            stopMoving()
+    private fun applyWallpaperWindowFlag() {
+        if (wallpaperMode == WallpaperMode.SYSTEM) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         }
     }
 
-    internal fun stopMoving() {
-        moving = null
-        render()
+    private fun applySystemBars() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val controller = window.insetsController ?: return
+        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.setSystemBarsAppearance(
+            0,
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+        )
+        if (immersiveMode && !inLibrary) {
+            controller.hide(WindowInsets.Type.navigationBars())
+        } else {
+            controller.show(WindowInsets.Type.navigationBars())
+        }
     }
 
-    internal fun launch(app: DesktopApp, window: Boolean) {
-        launcher.launch(app, window) { store.opened(app.key) }?.let { toast(it) }
+    private fun openLibrary(search: Boolean) {
+        movingKey = null
+        focusSearch = search
+        inLibrary = true
+        applySystemBars()
     }
 
-    internal fun settings() = Menus(this).settings()
-    internal fun appMenu(app: DesktopApp) = Menus(this).actions(app)
+    private fun returnHome() {
+        query = ""
+        libraryFilter = LibraryFilter.ALL
+        focusSearch = false
+        movingKey = null
+        inLibrary = false
+        applySystemBars()
+    }
 
-    internal fun openClock() = openSystem(Intent(AlarmClock.ACTION_SHOW_ALARMS), "Clock is unavailable")
+    private fun handleBack() {
+        when {
+            selectedApp != null -> {
+                selectedApp = null
+                selectedShortcuts = emptyList()
+            }
+            showSettings -> showSettings = false
+            movingKey != null -> movingKey = null
+            inLibrary -> returnHome()
+            currentPage != 0 -> currentPage = 0
+            !intent.hasCategory(Intent.CATEGORY_HOME) -> moveTaskToBack(true)
+        }
+    }
 
-    internal fun openCalendar() {
+    private fun chooseApp(app: DesktopApp) {
+        val from = movingKey
+        if (from == null) {
+            launchApp(app, false)
+        } else {
+            val visible = HomeLayout.visible(orderKeys, apps.keys.toList(), hiddenKeys)
+            val updated = HomeLayout.swap(visible, from, app.key)
+            orderKeys = updated
+            store.order(updated)
+            movingKey = null
+        }
+    }
+
+    private fun openAppMenu(app: DesktopApp) {
+        selectedShortcuts = emptyList()
+        selectedApp = app
+        executor.execute {
+            val shortcuts = catalog.loadShortcuts(app)
+            runOnUiThread {
+                if (selectedApp?.key == app.key) {
+                    selectedShortcuts = shortcuts
+                }
+            }
+        }
+    }
+
+    private fun launchApp(app: DesktopApp, window: Boolean) {
+        launcher.launch(app, window) {
+            store.opened(app.key)
+            historyKeys = store.history()
+        }?.let(::toast)
+    }
+
+    private fun togglePin(key: String) {
+        val updated = DesktopModel.toggleFavorite(pinnedKeys, key)
+        pinnedKeys = updated
+        store.pins(updated)
+    }
+
+    private fun startMove(key: String) {
+        returnHome()
+        movingKey = key
+    }
+
+    private fun toggleHidden(key: String) {
+        val shouldHide = key !in hiddenKeys
+        store.hide(key, shouldHide)
+        hiddenKeys = store.hidden()
+    }
+
+    private fun createFolder(name: String, appKey: String) {
+        val updated = DesktopModel.createFolder(folders, UUID.randomUUID().toString(), name, listOf(appKey))
+        folders = updated
+        store.folders(updated)
+    }
+
+    private fun addToFolder(folderId: String, appKey: String) {
+        val updated = DesktopModel.addToFolder(folders, folderId, appKey)
+        folders = updated
+        store.folders(updated)
+    }
+
+    private fun removeFromFolder(folderId: String, appKey: String) {
+        val updated = DesktopModel.removeFromFolder(folders, folderId, appKey)
+        folders = updated
+        store.folders(updated)
+    }
+
+    private fun renameFolder(folderId: String, newName: String) {
+        val updated = DesktopModel.renameFolder(folders, folderId, newName)
+        folders = updated
+        store.folders(updated)
+    }
+
+    private fun selectWallpaper(mode: WallpaperMode) {
+        wallpaperMode = mode
+        store.wallpaperMode = mode
+        applyWallpaperWindowFlag()
+        returnHome()
+    }
+
+    private fun pickSystemWallpaper() {
+        openSystem(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper picker is unavailable")
+    }
+
+    private fun startPickWidget() {
+        runCatching {
+            pendingWidgetId = widgetHost.allocateId()
+            pickWidgetLauncher.launch(widgetHost.pickWidgetIntent(pendingWidgetId))
+        }.onFailure {
+            toast("Widget picker is unavailable")
+        }
+    }
+
+    private fun finishWidgetBinding(widgetId: Int) {
+        if (activeWidgetId != -1 && activeWidgetId != widgetId) {
+            widgetHost.deleteId(activeWidgetId)
+        }
+        activeWidgetId = widgetId
+        store.appWidgetId = widgetId
+        appWidgetView = widgetHost.createView(this, widgetId)
+        pendingWidgetId = -1
+    }
+
+    private fun removeWidget() {
+        if (activeWidgetId != -1) {
+            widgetHost.deleteId(activeWidgetId)
+            activeWidgetId = -1
+            store.appWidgetId = -1
+            appWidgetView = null
+        }
+    }
+
+    private fun expandNotifications() {
+        if (!launcher.expandNotificationShade()) {
+            toast("Swipe from the top edge to view notifications")
+        }
+    }
+
+    private fun openClock() = openSystem(Intent(AlarmClock.ACTION_SHOW_ALARMS), "Clock is unavailable")
+
+    private fun openCalendar() {
         val time = CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
             .appendPath(System.currentTimeMillis().toString()).build()
         openSystem(Intent(Intent.ACTION_VIEW, time), "Calendar is unavailable")
     }
 
-    internal fun chooseHome() = openSystem(Intent(Settings.ACTION_HOME_SETTINGS),
-        "Open Settings → Apps → Default apps to change Home")
+    private fun chooseHome() = openSystem(
+        Intent(Settings.ACTION_HOME_SETTINGS),
+        "Open Settings → Apps → Default apps to change Home",
+    )
 
-    internal fun info(app: DesktopApp) = openSystem(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", app.component.packageName, null)), "App info is unavailable")
+    private fun openNotificationAccessSettings() = openSystem(
+        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+        "Notification access settings are unavailable",
+    )
+
+    private fun openUsageAccessSettings() = openSystem(
+        Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+        "Usage access settings are unavailable",
+    )
+
+    private fun openAppInfo(app: DesktopApp) = openSystem(
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", app.component.packageName, null),
+        ),
+        "App info is unavailable",
+    )
 
     private fun openSystem(intent: Intent, failure: String) {
         try {
@@ -233,65 +672,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_LONG).show()
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val action = event.actionMasked
-        if (action == MotionEvent.ACTION_DOWN) {
-            startX = event.x
-            startY = event.y
-            dragging = false
-            // Leave horizontal dock scrolling to its own scroll view.
-            trackGesture = inLibrary || startY < content.bottom - dp(110)
-        }
-        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
-            trackGesture = false
-        }
-        if (!trackGesture || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) {
-            return super.dispatchTouchEvent(event)
-        }
-        val dx = event.x - startX
-        val dy = event.y - startY
-        val horizontal = abs(dx) > slop && abs(dx) > abs(dy) * 1.5
-        val downward = !inLibrary && dy > slop && dy > abs(dx) * 1.5
-        if (!dragging && (horizontal || downward)) {
-            // Cancel the original target as soon as a pan begins, before its
-            // long-press timeout. Slow swipes must work on busy tablets too.
-            val cancel = MotionEvent.obtain(event)
-            cancel.action = MotionEvent.ACTION_CANCEL
-            super.dispatchTouchEvent(cancel)
-            cancel.recycle()
-            dragging = true
-        }
-        if (!dragging) return super.dispatchTouchEvent(event)
-        if (action == MotionEvent.ACTION_UP) {
-            trackGesture = false
-            if (downward && dy > dp(80)) library(true)
-            else if (horizontal && abs(dx) > dp(76)) pageBy(if (dx < 0) 1 else -1)
-        }
-        return true
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        when {
-            keyCode == KeyEvent.KEYCODE_ESCAPE -> back()
-            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_DOWN -> pageBy(1)
-            !inLibrary && keyCode == KeyEvent.KEYCODE_PAGE_UP -> pageBy(-1)
-            keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed -> library(true)
-            else -> return super.onKeyDown(keyCode, event)
-        }
-        return true
-    }
-
-    private fun back() {
-        when {
-            moving != null -> stopMoving()
-            inLibrary -> home()
-            page != 0 -> { page = 0; render(-1) }
-            !intent.hasCategory(Intent.CATEGORY_HOME) -> moveTaskToBack(true)
-        }
-    }
-
-    @Deprecated("Compatibility for Android 8 to 12")
-    override fun onBackPressed() = back()
 }

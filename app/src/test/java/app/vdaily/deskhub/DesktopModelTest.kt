@@ -13,10 +13,12 @@ class DesktopModelTest {
             assertTrue(result.right > result.left && result.bottom > result.top)
         }
     }
+
     @Test fun favoritesAreStableAndUnique() {
         assertEquals(listOf("a", "b"), DesktopModel.toggleFavorite(listOf("a"), "b"))
         assertEquals(listOf("b"), DesktopModel.toggleFavorite(listOf("a", "b"), "a"))
     }
+
     @Test fun searchFindsNameOrPackage() {
         assertTrue(DesktopModel.matches("Chrome", "com.android.chrome", " CHROME "))
         assertTrue(DesktopModel.matches("Browser", "com.example.browser", "example"))
@@ -40,5 +42,28 @@ class DesktopModelTest {
     @Test(expected = IllegalArgumentException::class)
     fun rejectsEmptyWindows() {
         DesktopModel.windowBounds(Bounds(0, 0, 0, 20), 0)
+    }
+
+    @Test fun folderOperationsCreateMoveRenameAndPrune() {
+        val created = DesktopModel.createFolder(emptyList(), "f1", "  Work  ", listOf("a", "b", "a"))
+        assertEquals(1, created.size)
+        assertEquals("Work", created.first().name)
+        assertEquals(listOf("a", "b"), created.first().appKeys)
+
+        val renamed = DesktopModel.renameFolder(created, "f1", "Tools")
+        assertEquals("Tools", renamed.first().name)
+        assertEquals(renamed, DesktopModel.renameFolder(renamed, "f1", "   "))
+
+        val second = DesktopModel.createFolder(renamed, "f2", "Media", listOf("c"))
+        val moved = DesktopModel.addToFolder(second, "f2", "a")
+        assertEquals(listOf("b"), moved.first { it.id == "f1" }.appKeys)
+        assertEquals(listOf("c", "a"), moved.first { it.id == "f2" }.appKeys)
+
+        val removed = DesktopModel.removeFromFolder(moved, "f1", "b")
+        assertEquals(listOf("f2"), removed.map { it.id })
+
+        val pruned = DesktopModel.removeMissingAppsFromFolders(removed, setOf("c"))
+        assertEquals(listOf("c"), pruned.single().appKeys)
+        assertTrue(DesktopModel.removeMissingAppsFromFolders(pruned, emptySet()).isEmpty())
     }
 }
